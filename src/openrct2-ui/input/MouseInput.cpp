@@ -109,6 +109,7 @@ namespace OpenRCT2
     };
     static TouchGhostState _touchGhostState = TouchGhostState::none;
     static bool _touchGhostHasParked = false;   // a parked ghost exists (kept while re-dragging)
+    static bool _touchGhostAwayPress = false;   // this press started away from a parked ghost (pan or re-park tap)
     static ScreenCoordsXY _touchGhostViewCoords; // parked spot in viewport (world-projected) coordinates
     static WindowClass _touchGhostVpClass = WindowClass::null;
     static WindowNumber _touchGhostVpNumber = 0;
@@ -456,6 +457,25 @@ namespace OpenRCT2
                         break;
                     case MouseState::leftRelease:
                         _inputState = InputState::reset;
+                        if (_touchGhostAwayPress)
+                        {
+                            // Didn't cross the pan threshold: move the parked ghost to the tapped spot.
+                            const bool overSameViewport = windowAtPoint == w && widget != nullptr
+                                && widget->type == WidgetType::viewport && w->viewport != nullptr;
+                            if (overSameViewport && gInputFlags.has(InputFlag::toolActive))
+                            {
+                                const auto tapPos = _touchDownCoords;
+                                _touchGhostState = TouchGhostState::parked;
+                                _touchGhostHasParked = true;
+                                _touchGhostViewCoords = w->viewport->ScreenToViewportCoord(tapPos);
+                                _touchGhostVpClass = w->classification;
+                                _touchGhostVpNumber = w->number;
+                                _touchGhostRotation = w->viewport->rotation;
+                                _touchGhostTool = gCurrentToolWidget;
+                            }
+                            _touchGhostAwayPress = false;
+                            break;
+                        }
                         if (_touchGhostState == TouchGhostState::dragging)
                         {
                             const bool overSameViewport = windowAtPoint == w && widget != nullptr
@@ -610,12 +630,14 @@ namespace OpenRCT2
     {
         if (_touchGhostState == TouchGhostState::dragging)
             _touchGhostState = _touchGhostHasParked ? TouchGhostState::parked : TouchGhostState::none;
+        _touchGhostAwayPress = false;
     }
 
     static void TouchGhostReset()
     {
         _touchGhostState = TouchGhostState::none;
         _touchGhostHasParked = false;
+        _touchGhostAwayPress = false;
     }
 
     static bool TouchGhostToolMatches()
@@ -644,6 +666,19 @@ namespace OpenRCT2
     std::optional<ScreenCoordsXY> InputTouchGhostParkedPos()
     {
         return TouchGhostParkedScreenPos();
+    }
+
+    // Finger is close enough to a parked ghost to drag it rather than pan or re-park.
+    static bool TouchGhostIsNear(const ScreenCoordsXY& screenCoords)
+    {
+        const auto pos = TouchGhostParkedScreenPos();
+        if (!pos.has_value())
+            return false;
+        const float scale = Config::Get().general.windowScale > 0.0f ? Config::Get().general.windowScale : 1.0f;
+        const int32_t radius = std::max(24, static_cast<int32_t>(std::lround(48.0f * scale)));
+        const int32_t dx = screenCoords.x - pos->x;
+        const int32_t dy = screenCoords.y - pos->y;
+        return dx * static_cast<int64_t>(dx) + dy * static_cast<int64_t>(dy) <= radius * static_cast<int64_t>(radius);
     }
 
     void InputTouchGhostConfirm()
@@ -698,7 +733,10 @@ namespace OpenRCT2
         const CursorState* cursorState = ContextGetCursorState();
         if (!cursorState->touch || !Config::Get().general.touchDragPan || _touchPanSuppressed)
             return false;
-        if (gInputFlags.has(InputFlag::toolActive) || w.viewport == nullptr || w.flags.has(WindowFlag::noScrolling))
+        if (w.viewport == nullptr || w.flags.has(WindowFlag::noScrolling))
+            return false;
+        if (gInputFlags.has(InputFlag::toolActive)
+            && !(_touchGhostAwayPress && _touchGhostState == TouchGhostState::parked))
             return false;
         if (gLegacyScene == LegacyScene::trackDesignsManager || gLegacyScene == LegacyScene::titleSequence)
             return false;
@@ -807,6 +845,7 @@ namespace OpenRCT2
     static void InputViewportDragEnd()
     {
         _inputState = InputState::reset;
+        _touchGhostAwayPress = false;
         ContextShowCursor();
     }
 
@@ -1337,9 +1376,19 @@ namespace OpenRCT2
                     {
                         if (TouchGhostPlaceEligible())
                         {
-                            // Drag the ghost with the finger; it parks on lift and waits for Confirm.
-                            _touchGhostState = TouchGhostState::dragging;
-                            w->onToolUpdate(gCurrentToolWidget.widgetIndex, screenCoords);
+                            if (_touchGhostState == TouchGhostState::parked && !TouchGhostIsNear(screenCoords))
+                            {
+                                // Press started away from the parked ghost: pan if the finger
+                                // moves, or re-park at this spot if it is only a tap.
+                                _touchGhostAwayPress = true;
+                            }
+                            else
+                            {
+                                // Drag the ghost with the finger; it parks on lift and waits for Confirm.
+                                _touchGhostAwayPress = false;
+                                _touchGhostState = TouchGhostState::dragging;
+                                w->onToolUpdate(gCurrentToolWidget.widgetIndex, screenCoords);
+                            }
                         }
                         else
                         {
