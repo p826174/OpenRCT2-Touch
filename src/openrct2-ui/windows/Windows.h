@@ -17,6 +17,7 @@
 #include <openrct2/interface/ScreenCoords.hpp>
 #include <openrct2/world/ScenerySelection.h>
 #include <optional>
+#include <span>
 #include <string_view>
 
 struct ScreenCoordsXY;
@@ -359,6 +360,12 @@ namespace OpenRCT2::Ui::Windows
     void TouchGhostConfirmSync(const std::optional<ScreenCoordsXY>& ghostPos);
     // True when the footpath "construct on land" tool should use touch draw-a-line strokes.
     bool WindowFootpathTouchStrokeEligible();
+    // Big touch track-building bar along the bottom of the screen (shown while building track).
+    void TouchTrackBarSync();
+    // Stock ride construction widgets mirrored by the touch track bar, in bar order (-1 = group gap).
+    std::span<const WidgetIndex> RideConstructionTouchBarWidgets();
+    WidgetIndex RideConstructionTouchWidgetConstruct();
+    WidgetIndex RideConstructionTouchWidgetClose();
 
     // TitleLogo
     WindowBase* TitleLogoOpen();

@@ -5081,4 +5081,28 @@ namespace OpenRCT2::Ui::Windows
             }
         }
     }
+
+    std::span<const WidgetIndex> RideConstructionTouchBarWidgets()
+    {
+        static constexpr WidgetIndex kOrder[] = {
+            WIDX_PREVIOUS_SECTION, WIDX_NEXT_SECTION, kWidgetIndexNull,
+            WIDX_LEFT_CURVE_VERY_SMALL, WIDX_LEFT_CURVE_SMALL, WIDX_LEFT_CURVE, WIDX_LEFT_CURVE_LARGE, WIDX_STRAIGHT,
+            WIDX_RIGHT_CURVE_LARGE, WIDX_RIGHT_CURVE, WIDX_RIGHT_CURVE_SMALL, WIDX_RIGHT_CURVE_VERY_SMALL, kWidgetIndexNull,
+            WIDX_SLOPE_DOWN_VERTICAL, WIDX_SLOPE_DOWN_STEEP, WIDX_SLOPE_DOWN, WIDX_LEVEL, WIDX_SLOPE_UP, WIDX_SLOPE_UP_STEEP,
+            WIDX_SLOPE_UP_VERTICAL, WIDX_CHAIN_LIFT, kWidgetIndexNull,
+            WIDX_BANK_LEFT, WIDX_BANK_STRAIGHT, WIDX_BANK_RIGHT, kWidgetIndexNull,
+            WIDX_SPECIAL_TRACK_DROPDOWN, WIDX_DEMOLISH, WIDX_CONSTRUCT, WIDX_CLOSE,
+        };
+        return kOrder;
+    }
+
+    WidgetIndex RideConstructionTouchWidgetConstruct()
+    {
+        return WIDX_CONSTRUCT;
+    }
+
+    WidgetIndex RideConstructionTouchWidgetClose()
+    {
+        return WIDX_CLOSE;
+    }
 } // namespace OpenRCT2::Ui::Windows

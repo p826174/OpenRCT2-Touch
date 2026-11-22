@@ -1580,6 +1580,7 @@ namespace OpenRCT2
         }
         Ui::Windows::TouchGhostConfirmSync(
             _touchGhostState == TouchGhostState::parked ? TouchGhostParkedScreenPos() : std::nullopt);
+        Ui::Windows::TouchTrackBarSync();
     }
 
     /**
