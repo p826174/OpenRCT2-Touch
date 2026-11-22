@@ -122,6 +122,8 @@ void GameCreateWindows()
     ContextOpenWindow(WindowClass::gameStatusBar);
     ContextOpenWindow(WindowClass::parkInfoPanel);
     ContextOpenWindow(WindowClass::dateInfoPanel);
+    if (Config::Get().general.touchToolbar && gLegacyScene == LegacyScene::playing)
+        ContextOpenWindow(WindowClass::touchToolbar);
     WindowResizeGui(ContextGetWidth(), ContextGetHeight());
 }
 

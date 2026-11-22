@@ -227,6 +227,10 @@ namespace OpenRCT2::Config
             model->invertViewportDrag = reader->GetBoolean("invert_viewport_drag", false);
             model->touchDragPan = reader->GetBoolean("touch_drag_pan", true);
             model->touchSmoothZoom = reader->GetBoolean("touch_smooth_zoom", true);
+            model->touchToolbar = reader->GetBoolean("touch_toolbar", true);
+            model->touchToolbarX = reader->GetInt32("touch_toolbar_x", -1);
+            model->touchToolbarY = reader->GetInt32("touch_toolbar_y", -1);
+            model->touchLongPressRightClick = reader->GetBoolean("touch_long_press_right_click", true);
             model->loadSaveSort = reader->GetEnum<FileBrowserSort>(
                 "load_save_sort", FileBrowserSort::nameAscending, Enum_FileBrowserSort);
             model->minimizeFullscreenFocusLoss = reader->GetBoolean("minimize_fullscreen_focus_loss", true);
@@ -335,6 +339,10 @@ namespace OpenRCT2::Config
         writer->WriteBoolean("invert_viewport_drag", model->invertViewportDrag);
         writer->WriteBoolean("touch_drag_pan", model->touchDragPan);
         writer->WriteBoolean("touch_smooth_zoom", model->touchSmoothZoom);
+        writer->WriteBoolean("touch_toolbar", model->touchToolbar);
+        writer->WriteInt32("touch_toolbar_x", model->touchToolbarX);
+        writer->WriteInt32("touch_toolbar_y", model->touchToolbarY);
+        writer->WriteBoolean("touch_long_press_right_click", model->touchLongPressRightClick);
         writer->WriteEnum<FileBrowserSort>("load_save_sort", model->loadSaveSort, Enum_FileBrowserSort);
         writer->WriteBoolean("minimize_fullscreen_focus_loss", model->minimizeFullscreenFocusLoss);
         writer->WriteBoolean("disable_screensaver", model->disableScreensaver);

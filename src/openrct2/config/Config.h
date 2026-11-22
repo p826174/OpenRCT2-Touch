@@ -89,6 +89,10 @@ namespace OpenRCT2::Config
         bool invertViewportDrag;
         bool touchDragPan;
         bool touchSmoothZoom;
+        bool touchToolbar;
+        int32_t touchToolbarX;
+        int32_t touchToolbarY;
+        bool touchLongPressRightClick;
         bool zoomToCursor;
 
         // Gamepad

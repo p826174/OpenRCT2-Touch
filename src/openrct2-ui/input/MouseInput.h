@@ -42,6 +42,13 @@ namespace OpenRCT2
     void InputResumeTouchPan();
     // Drop leftover pan/drag origins so a new first finger starts cleanly.
     void InputResetTouchPanForNewFinger();
+    // True when a one-finger press on a viewport is pending as a tap (eligible to become a long-press).
+    bool InputTouchLongPressEligible();
+
+    // Set once any touch input has been seen this session.
+    extern bool gTouchInputUsed;
+    // When set, the next touch is delivered as a right click and the mode resets.
+    extern bool gTouchRightClickMode;
 
     void InputScrollViewport(const ScreenCoordsXY& screenCoords);
     void InputScrollViewportSmooth(const ScreenCoordsXY& screenCoords);

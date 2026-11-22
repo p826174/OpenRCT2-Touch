@@ -151,6 +151,8 @@ public:
                 return TitleVersionOpen();
             case WindowClass::topToolbar:
                 return TopToolbarOpen();
+            case WindowClass::touchToolbar:
+                return TouchToolbarOpen();
             case WindowClass::viewClipping:
                 return ViewClippingOpen();
             case WindowClass::viewport:

@@ -1305,6 +1305,32 @@ namespace OpenRCT2::Ui::Windows
             AlignButtons(kWidgetOrderCombined, 0);
         }
 
+        // With enlarged UI, widen every toolbar button for bigger touch targets (icons stay centred).
+        static constexpr int32_t kDefaultButtonWidth = 30;
+        static constexpr int32_t kTouchButtonWidth = 42;
+        int32_t _buttonWidth = kDefaultButtonWidth;
+
+        void ApplyTouchButtonWidth()
+        {
+            int32_t visible = 0;
+            for (WidgetIndex i = 0; i < WIDX_SEPARATOR; i++)
+            {
+                if (widgets[i].isVisible())
+                    visible++;
+            }
+            int32_t buttonWidth = kDefaultButtonWidth;
+            if (Config::Get().interface.enlargedUi && visible > 0)
+            {
+                const int32_t fit = (ContextGetWidth() - 40) / visible;
+                buttonWidth = std::clamp(fit, kDefaultButtonWidth, kTouchButtonWidth);
+            }
+            _buttonWidth = buttonWidth;
+            for (WidgetIndex i = 0; i < WIDX_SEPARATOR; i++)
+            {
+                widgets[i].right = widgets[i].left + buttonWidth - 1;
+            }
+        }
+
         void onPrepareDraw() override
         {
             ResetWidgetsToDefaultState();
@@ -1318,6 +1344,7 @@ namespace OpenRCT2::Ui::Windows
             ApplyZoomState();
             ApplyMapRotation();
             ApplyFootpathPressed();
+            ApplyTouchButtonWidth();
 
             if (!Config::Get().interface.toolbarButtonsCentred)
                 AlignButtonsLeftRight();
@@ -1330,6 +1357,17 @@ namespace OpenRCT2::Ui::Windows
             const auto& gameState = getGameState();
             int32_t imgId;
 
+            // Draw button sprites centred inside widened touch buttons, then restore hit areas.
+            const int32_t iconShift = std::max(0, (_buttonWidth - kDefaultButtonWidth) / 2);
+            for (WidgetIndex i = 0; i < WIDX_SEPARATOR; i++)
+                widgets[i].left += iconShift;
+            OnDrawToolbar(rt, gameState, imgId);
+            for (WidgetIndex i = 0; i < WIDX_SEPARATOR; i++)
+                widgets[i].left -= iconShift;
+        }
+
+        void OnDrawToolbar(Drawing::RenderTarget& rt, const GameState_t& gameState, int32_t& imgId)
+        {
             WindowDrawWidgets(*this, rt);
 
             ScreenCoordsXY screenPos{};

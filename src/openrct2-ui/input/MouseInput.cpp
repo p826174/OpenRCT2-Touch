@@ -97,6 +97,8 @@ namespace OpenRCT2
     static ScreenCoordsXY _touchDownCoords;
     static bool _touchPanActive = false;
     static bool _touchPanSuppressed = false;
+    bool gTouchInputUsed = false;
+    bool gTouchRightClickMode = false;
     static void InputScrollBegin(WindowBase& w, WidgetIndex widgetIndex, const ScreenCoordsXY& screenCoords);
     static void InputScrollContinue(WindowBase& w, WidgetIndex widgetIndex, const ScreenCoordsXY& screenCoords);
     static void InputScrollEnd();
@@ -707,6 +709,12 @@ namespace OpenRCT2
         gInputDragLast = cursorState->position;
         _touchDownCoords = cursorState->position;
         ClearMouseInputQueue();
+    }
+
+    bool InputTouchLongPressEligible()
+    {
+        return _inputState == InputState::viewportLeft && !gInputFlags.has(InputFlag::toolActive) && !_touchPanActive
+            && !_touchPanSuppressed;
     }
 
     void InputResumeTouchPan()

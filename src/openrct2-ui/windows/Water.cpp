@@ -64,7 +64,8 @@ namespace OpenRCT2::Ui::Windows
             WindowInitScrollWidgets(*this);
             WindowPushOthersBelow(*this);
 
-            gLandToolSize = 1;
+            // Bigger default tool area when using a touchscreen, so a finger covers the target.
+            gLandToolSize = gTouchInputUsed ? 3 : 1;
         }
 
         void onClose() override

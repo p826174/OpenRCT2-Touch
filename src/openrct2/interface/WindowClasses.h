@@ -105,6 +105,7 @@ namespace OpenRCT2
         chat = 223,
         console = 224,
         custom = 225,
+        touchToolbar = 226,
 
         null = 255,
     };

@@ -354,6 +354,7 @@ namespace OpenRCT2::Ui::Windows
 
     // TitleExit
     WindowBase* TitleExitOpen();
+    WindowBase* TouchToolbarOpen();
 
     // TitleLogo
     WindowBase* TitleLogoOpen();

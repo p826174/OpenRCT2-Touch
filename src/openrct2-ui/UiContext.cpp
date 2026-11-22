@@ -121,8 +121,35 @@ private:
         return _activeTouchFingers.empty();
     }
 
+    // Long-press: one finger held still on a viewport becomes a right click at the timeout.
+    static constexpr uint32_t kLongPressMs = 500;
+    static constexpr int32_t kLongPressSlop = 12;
+    bool _longPressPending = false;
+    bool _longPressFired = false;
+    uint32_t _longPressStart = 0;
+    ScreenCoordsXY _longPressPos;
+
+    void UpdateLongPress()
+    {
+        if (!_longPressPending || _touchMultiGesture)
+            return;
+        if (SDL_GetTicks() - _longPressStart < kLongPressMs)
+            return;
+        _longPressPending = false;
+        if (!InputTouchLongPressEligible())
+            return;
+        // Drop the pending tap (no left click) and deliver a right click where the finger is.
+        InputCancelTouchPan();
+        _longPressFired = true;
+        _cursorState.left = 0;
+        _cursorState.touchDownTimestamp = 0;
+        StoreMouseInput(MouseState::rightPress, _longPressPos);
+        StoreMouseInput(MouseState::rightRelease, _longPressPos);
+    }
+
     void BeginTouchMultiGesture()
     {
+        _longPressPending = false;
         _touchMultiGesture = true;
         InputCancelTouchPan();
         _cursorState.left = 0;
@@ -600,6 +627,7 @@ public:
         _lastKeyPressed = 0;
 #ifndef __MACOSX__
         UpdateSmoothZoomSnap();
+        UpdateLongPress();
 #endif
         _cursorState.left &= ~CURSOR_CHANGED;
         _cursorState.middle &= ~CURSOR_CHANGED;
@@ -756,6 +784,12 @@ public:
                     }
                     _cursorState.position = { static_cast<int32_t>(e.tfinger.x * _width),
                                               static_cast<int32_t>(e.tfinger.y * _height) };
+                    if (_longPressPending
+                        && (std::abs(_cursorState.position.x - _longPressPos.x) > kLongPressSlop
+                            || std::abs(_cursorState.position.y - _longPressPos.y) > kLongPressSlop))
+                    {
+                        _longPressPending = false;
+                    }
                     break;
                 case SDL_FINGERDOWN:
                 {
@@ -763,6 +797,14 @@ public:
                                                  static_cast<int32_t>(e.tfinger.y * _height) };
                     TouchFingerAdd(e.tfinger.fingerId);
                     _cursorState.touch = true;
+                    if (!gTouchInputUsed)
+                    {
+                        gTouchInputUsed = true;
+                        if (gLegacyScene == LegacyScene::playing)
+                        {
+                            ContextOpenWindow(WindowClass::touchToolbar);
+                        }
+                    }
 
                     if (_activeTouchFingers.size() >= 2 || _touchMultiGesture)
                     {
@@ -777,6 +819,17 @@ public:
                     _cursorState.touchIsDouble
                         = (!_cursorState.touchIsDouble
                            && e.tfinger.timestamp - _cursorState.touchDownTimestamp < kTouchDoubleTimeout);
+                    if (gTouchRightClickMode)
+                    {
+                        // Right-click mode from the touch toolbar: this touch is a right click.
+                        gTouchRightClickMode = false;
+                        _cursorState.touchIsDouble = true;
+                        GetWindowManager()->InvalidateByClass(WindowClass::touchToolbar);
+                    }
+                    _longPressFired = false;
+                    _longPressPending = !_cursorState.touchIsDouble && Config::Get().general.touchLongPressRightClick;
+                    _longPressStart = SDL_GetTicks();
+                    _longPressPos = fingerPos;
 
                     if (_cursorState.touchIsDouble)
                     {
@@ -799,6 +852,18 @@ public:
                                                  static_cast<int32_t>(e.tfinger.y * _height) };
                     TouchFingerRemove(e.tfinger.fingerId);
                     _cursorState.touch = true;
+
+                    _longPressPending = false;
+                    if (_longPressFired && !_touchMultiGesture)
+                    {
+                        _longPressFired = false;
+                        _cursorState.left = 0;
+                        if (AllTouchFingersUp())
+                        {
+                            InputResumeTouchPan();
+                        }
+                        break;
+                    }
 
                     if (_touchMultiGesture)
                     {
