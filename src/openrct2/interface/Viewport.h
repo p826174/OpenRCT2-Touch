@@ -165,6 +165,17 @@ namespace OpenRCT2
     void ViewportRotateAll(int32_t direction);
     void ViewportRender(Drawing::RenderTarget& rt, const Viewport* viewport);
 
+    // Fractional display scale for one viewport, used while a smooth zoom gesture is in progress.
+    // A screen pixel p inside the viewport shows the unscaled pixel anchor + (p - anchor) / scale.
+    struct ViewportSmoothZoom
+    {
+        const Viewport* viewport = nullptr;
+        float scale = 1.0f;
+        float anchorX = 0.0f;
+        float anchorY = 0.0f;
+    };
+    extern ViewportSmoothZoom gViewportSmoothZoom;
+
     CoordsXYZ ViewportAdjustForMapHeight(const ScreenCoordsXY& startCoords, uint8_t rotation);
 
     CoordsXY ViewportPosToMapPos(const ScreenCoordsXY& coords, int32_t z, uint8_t rotation);

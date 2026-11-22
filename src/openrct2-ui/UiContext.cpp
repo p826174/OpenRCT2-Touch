@@ -22,6 +22,7 @@
 #include "title/TitleSequencePlayer.h"
 
 #include <SDL.h>
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <memory>
@@ -31,6 +32,9 @@
 #include <openrct2/Context.h>
 #include <openrct2/Diagnostic.h>
 #include <openrct2/Input.h>
+#include <openrct2/OpenRCT2.h>
+#include <openrct2/interface/Window.h>
+#include <openrct2/interface/WindowBase.h>
 #include <openrct2/Version.h>
 #include <openrct2/audio/AudioContext.h>
 #include <openrct2/audio/AudioMixer.h>
@@ -93,6 +97,252 @@ private:
     uint8_t _keysPressed[256] = {};
     uint32_t _lastGestureTimestamp = 0;
     float _gestureRadius = 0;
+#ifndef __MACOSX__
+    std::vector<SDL_FingerID> _activeTouchFingers;
+    bool _touchMultiGesture = false;
+
+    void TouchFingerAdd(SDL_FingerID id)
+    {
+        if (std::find(_activeTouchFingers.begin(), _activeTouchFingers.end(), id) == _activeTouchFingers.end())
+        {
+            _activeTouchFingers.push_back(id);
+        }
+    }
+
+    void TouchFingerRemove(SDL_FingerID id)
+    {
+        _activeTouchFingers.erase(
+            std::remove(_activeTouchFingers.begin(), _activeTouchFingers.end(), id), _activeTouchFingers.end());
+    }
+
+    bool AllTouchFingersUp() const
+    {
+        // Count from our own tracking: SDL may still include this FINGERUP in its list.
+        return _activeTouchFingers.empty();
+    }
+
+    void BeginTouchMultiGesture()
+    {
+        _touchMultiGesture = true;
+        InputCancelTouchPan();
+        _cursorState.left = 0;
+        _cursorState.right = 0;
+    }
+
+    // Smooth pinch zoom + simultaneous two-finger pan: the world point that was under the
+    // initial finger centroid stays under the live finger centroid every frame, across real
+    // zoom-level switches and through the release ease.
+    static constexpr float kSmoothZoomSwitch = 1.41421356f;
+    static constexpr float kSmoothZoomMinSpread = 6.0f;
+    static constexpr float kSmoothZoomPanUnfollowPx = 8.0f;
+    static constexpr uint32_t kSmoothZoomSnapMs = 120;
+    bool _smoothZoomTracking = false;
+    bool _smoothZoomSnapping = false;
+    int32_t _smoothZoomFingers = 0;
+    float _smoothZoomLastSpread = 0;
+    float _smoothZoomWorldX = 0;
+    float _smoothZoomWorldY = 0;
+    float _smoothZoomStartCentreX = 0;
+    float _smoothZoomStartCentreY = 0;
+    bool _smoothZoomUnfollowed = false;
+    ScreenCoordsXY _smoothZoomWrittenViewPos = {};
+    float _smoothZoomSnapFrom = 1.0f;
+    uint32_t _smoothZoomSnapStart = 0;
+
+    bool SmoothZoomAvailable() const
+    {
+        return Config::Get().general.touchSmoothZoom && Config::Get().general.drawingEngine != DrawingEngine::openGL
+            && gLegacyScene == LegacyScene::playing;
+    }
+
+    static float WorldPerUnscaledScreen(const Viewport& v)
+    {
+        return v.zoom.ApplyTo(256) / 256.0f;
+    }
+
+    // Average finger distance from the centroid, in logical pixels; also returns the centroid.
+    float TouchSpread(SDL_TouchID touchId, float& centreX, float& centreY, int32_t& count) const
+    {
+        count = SDL_GetNumTouchFingers(touchId);
+        if (count < 2)
+            return 0;
+        float cx = 0, cy = 0;
+        for (int32_t i = 0; i < count; i++)
+        {
+            const SDL_Finger* f = SDL_GetTouchFinger(touchId, i);
+            if (f == nullptr)
+                return 0;
+            cx += f->x * _width;
+            cy += f->y * _height;
+        }
+        cx /= count;
+        cy /= count;
+        float spread = 0;
+        for (int32_t i = 0; i < count; i++)
+        {
+            const SDL_Finger* f = SDL_GetTouchFinger(touchId, i);
+            spread += std::hypot(f->x * _width - cx, f->y * _height - cy);
+        }
+        centreX = cx;
+        centreY = cy;
+        return spread / count;
+    }
+
+    // World point currently displayed at screen coordinate (sx, sy), accounting for active scale/anchor.
+    static void ScreenToWorldForSmoothZoom(const Viewport& v, const ViewportSmoothZoom& sz, float sx, float sy, float& wx, float& wy)
+    {
+        const float wps = WorldPerUnscaledScreen(v);
+        float unscaledX = sx;
+        float unscaledY = sy;
+        if (sz.viewport == &v && sz.scale != 1.0f)
+        {
+            const float inv = 1.0f / sz.scale;
+            unscaledX = sz.anchorX + (sx - sz.anchorX) * inv;
+            unscaledY = sz.anchorY + (sy - sz.anchorY) * inv;
+        }
+        wx = v.viewPos.x + (unscaledX - v.pos.x) * wps;
+        wy = v.viewPos.y + (unscaledY - v.pos.y) * wps;
+    }
+
+    static bool SmoothZoomStep(WindowBase& w, int32_t direction)
+    {
+        Viewport* v = w.viewport;
+        const ZoomLevel newZoom = direction < 0 ? v->zoom - 1 : v->zoom + 1;
+        if (std::clamp(newZoom, ZoomLevel::min(), ZoomLevel::max()) != newZoom)
+            return false;
+        v->zoom = newZoom;
+        return true;
+    }
+
+    bool HandleSmoothPinch(SDL_TouchID touchId)
+    {
+        auto* mainWindow = WindowGetMain();
+        if (mainWindow == nullptr || mainWindow->viewport == nullptr)
+            return false;
+        Viewport* v = mainWindow->viewport;
+        auto& sz = gViewportSmoothZoom;
+        if (sz.viewport != nullptr && sz.viewport != v)
+        {
+            sz = {};
+        }
+
+        float cx = 0, cy = 0;
+        int32_t count = 0;
+        const float spread = TouchSpread(touchId, cx, cy, count);
+        if (spread < kSmoothZoomMinSpread)
+            return true;
+
+        if (!_smoothZoomTracking || count != _smoothZoomFingers)
+        {
+            // Start (or re-base after a 2<->3 finger count change) at what is currently under the centroid.
+            ScreenToWorldForSmoothZoom(*v, sz, cx, cy, _smoothZoomWorldX, _smoothZoomWorldY);
+            _smoothZoomTracking = true;
+            _smoothZoomSnapping = false;
+            _smoothZoomFingers = count;
+            _smoothZoomLastSpread = spread;
+            _smoothZoomStartCentreX = cx;
+            _smoothZoomStartCentreY = cy;
+            _smoothZoomUnfollowed = false;
+            _smoothZoomWrittenViewPos = v->viewPos;
+            if (sz.viewport == nullptr)
+            {
+                sz.viewport = v;
+                sz.scale = 1.0f;
+            }
+            sz.anchorX = cx;
+            sz.anchorY = cy;
+            return true;
+        }
+
+        // If the engine clamped viewPos to a map edge or rotated, re-sync the locked world point
+        // so dragging away from the edge has no dead-zone.
+        if (v->viewPos != _smoothZoomWrittenViewPos)
+        {
+            ScreenToWorldForSmoothZoom(*v, sz, sz.anchorX, sz.anchorY, _smoothZoomWorldX, _smoothZoomWorldY);
+        }
+
+        if (!_smoothZoomUnfollowed
+            && std::hypot(cx - _smoothZoomStartCentreX, cy - _smoothZoomStartCentreY) > kSmoothZoomPanUnfollowPx)
+        {
+            mainWindow->flags.unset(WindowFlag::scrollingToLocation);
+            WindowUnfollowSprite(*mainWindow);
+            _smoothZoomUnfollowed = true;
+        }
+
+        const float ratio = std::clamp(spread / _smoothZoomLastSpread, 0.5f, 2.0f);
+        sz.scale *= ratio;
+        _smoothZoomLastSpread = spread;
+        while (sz.scale > kSmoothZoomSwitch && SmoothZoomStep(*mainWindow, -1))
+            sz.scale *= 0.5f;
+        while (sz.scale < 1.0f / kSmoothZoomSwitch && SmoothZoomStep(*mainWindow, 1))
+            sz.scale *= 2.0f;
+        if (v->zoom == ZoomLevel::min())
+            sz.scale = std::min(sz.scale, 1.0f);
+        if (v->zoom == ZoomLevel::max())
+            sz.scale = std::max(sz.scale, 1.0f);
+
+        // Place the locked world point directly under the current finger centroid.
+        sz.anchorX = cx;
+        sz.anchorY = cy;
+        const float wps = WorldPerUnscaledScreen(*v);
+        mainWindow->savedViewPos.x = static_cast<int32_t>(std::lround(_smoothZoomWorldX - (cx - v->pos.x) * wps));
+        mainWindow->savedViewPos.y = static_cast<int32_t>(std::lround(_smoothZoomWorldY - (cy - v->pos.y) * wps));
+        v->viewPos = mainWindow->savedViewPos;
+        _smoothZoomWrittenViewPos = v->viewPos;
+
+        mainWindow->invalidate();
+        GfxInvalidateScreen();
+        return true;
+    }
+
+    void EndSmoothPinch()
+    {
+        if (!_smoothZoomTracking)
+            return;
+        _smoothZoomTracking = false;
+        _smoothZoomFingers = 0;
+        if (gViewportSmoothZoom.viewport != nullptr)
+        {
+            _smoothZoomSnapping = true;
+            _smoothZoomSnapFrom = gViewportSmoothZoom.scale;
+            _smoothZoomSnapStart = SDL_GetTicks();
+        }
+    }
+
+    // Eases the leftover fractional scale back to 1 so the view settles on a real zoom level.
+    void UpdateSmoothZoomSnap()
+    {
+        if (!_smoothZoomSnapping)
+            return;
+        auto& sz = gViewportSmoothZoom;
+        auto* mainWindow = WindowGetMain();
+        const float t = (SDL_GetTicks() - _smoothZoomSnapStart) / static_cast<float>(kSmoothZoomSnapMs);
+        if (mainWindow == nullptr || mainWindow->viewport != sz.viewport || t >= 1.0f)
+        {
+            sz = {};
+            _smoothZoomSnapping = false;
+        }
+        else
+        {
+            const float eased = 1.0f - (1.0f - t) * (1.0f - t);
+            sz.scale = _smoothZoomSnapFrom + (1.0f - _smoothZoomSnapFrom) * eased;
+        }
+        GfxInvalidateScreen();
+    }
+
+    void EndTouchMultiGesture()
+    {
+        EndSmoothPinch();
+        InputCancelTouchPan();
+        InputResumeTouchPan();
+        _touchMultiGesture = false;
+        _cursorState.left = 0;
+        _cursorState.right = 0;
+        _cursorState.touchIsDouble = false;
+        _cursorState.touchDownTimestamp = 0;
+        _activeTouchFingers.clear();
+    }
+#endif
 
     InGameConsole _inGameConsole;
     std::unique_ptr<ITitleSequencePlayer> _titleSequencePlayer;
@@ -348,6 +598,9 @@ public:
     void ProcessMessages() override
     {
         _lastKeyPressed = 0;
+#ifndef __MACOSX__
+        UpdateSmoothZoomSnap();
+#endif
         _cursorState.left &= ~CURSOR_CHANGED;
         _cursorState.middle &= ~CURSOR_CHANGED;
         _cursorState.right &= ~CURSOR_CHANGED;
@@ -397,6 +650,12 @@ public:
                             SetAudioVolume(0);
                         }
                     }
+#ifndef __MACOSX__
+                    if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST && _touchMultiGesture)
+                    {
+                        EndTouchMultiGesture();
+                    }
+#endif
                     break;
                 case SDL_MOUSEMOTION:
                     _cursorState.position = { static_cast<int32_t>(e.motion.x / Config::Get().general.windowScale),
@@ -485,6 +744,16 @@ public:
                 // Apple sends touchscreen events for trackpads, so ignore these events on macOS
 #ifndef __MACOSX__
                 case SDL_FINGERMOTION:
+                    // Ignore motion from extra fingers so 1-finger pan cannot follow them,
+                    // and drive simultaneous pinch+two-finger pan even on pure parallel drags.
+                    if (_touchMultiGesture || _activeTouchFingers.size() >= 2)
+                    {
+                        if (_activeTouchFingers.size() >= 2 && SmoothZoomAvailable())
+                        {
+                            HandleSmoothPinch(e.tfinger.touchId);
+                        }
+                        break;
+                    }
                     _cursorState.position = { static_cast<int32_t>(e.tfinger.x * _width),
                                               static_cast<int32_t>(e.tfinger.y * _height) };
                     break;
@@ -492,6 +761,18 @@ public:
                 {
                     ScreenCoordsXY fingerPos = { static_cast<int32_t>(e.tfinger.x * _width),
                                                  static_cast<int32_t>(e.tfinger.y * _height) };
+                    TouchFingerAdd(e.tfinger.fingerId);
+                    _cursorState.touch = true;
+
+                    if (_activeTouchFingers.size() >= 2 || _touchMultiGesture)
+                    {
+                        BeginTouchMultiGesture();
+                        break;
+                    }
+
+                    // New first finger: drop any leftover drag origin from a previous gesture.
+                    InputResetTouchPanForNewFinger();
+                    _cursorState.position = fingerPos;
 
                     _cursorState.touchIsDouble
                         = (!_cursorState.touchIsDouble
@@ -509,7 +790,6 @@ public:
                         _cursorState.left = CURSOR_PRESSED;
                         _cursorState.old = 1;
                     }
-                    _cursorState.touch = true;
                     _cursorState.touchDownTimestamp = e.tfinger.timestamp;
                     break;
                 }
@@ -517,6 +797,23 @@ public:
                 {
                     ScreenCoordsXY fingerPos = { static_cast<int32_t>(e.tfinger.x * _width),
                                                  static_cast<int32_t>(e.tfinger.y * _height) };
+                    TouchFingerRemove(e.tfinger.fingerId);
+                    _cursorState.touch = true;
+
+                    if (_touchMultiGesture)
+                    {
+                        _cursorState.left = 0;
+                        _cursorState.right = 0;
+                        if (_activeTouchFingers.size() < 2)
+                        {
+                            EndSmoothPinch();
+                        }
+                        if (AllTouchFingersUp())
+                        {
+                            EndTouchMultiGesture();
+                        }
+                        break;
+                    }
 
                     if (_cursorState.touchIsDouble)
                     {
@@ -530,7 +827,6 @@ public:
                         _cursorState.left = CURSOR_RELEASED;
                         _cursorState.old = 3;
                     }
-                    _cursorState.touch = true;
                     break;
                 }
 #endif
@@ -559,8 +855,15 @@ public:
                     break;
                 }
                 case SDL_MULTIGESTURE:
-                    if (e.mgesture.numFingers == 2)
+                    if (e.mgesture.numFingers >= 2)
                     {
+#ifndef __MACOSX__
+                        BeginTouchMultiGesture();
+                        if (SmoothZoomAvailable() && HandleSmoothPinch(e.mgesture.touchId))
+                        {
+                            break;
+                        }
+#endif
                         if (e.mgesture.timestamp > _lastGestureTimestamp + 1000)
                         {
                             _gestureRadius = 0;

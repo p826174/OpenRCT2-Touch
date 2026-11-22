@@ -87,6 +87,8 @@ namespace OpenRCT2::Config
         int32_t edgeScrollingSpeed;
         bool trapCursor;
         bool invertViewportDrag;
+        bool touchDragPan;
+        bool touchSmoothZoom;
         bool zoomToCursor;
 
         // Gamepad

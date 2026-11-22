@@ -45,7 +45,9 @@
 #include "Window.h"
 #include "WindowBase.h"
 
+#include <cmath>
 #include <cstring>
+#include <vector>
 #include <list>
 
 namespace OpenRCT2
@@ -80,6 +82,10 @@ namespace OpenRCT2
 
     static void ViewportPaintWeatherGloom(RenderTarget& rt);
     static void ViewportPaint(const Viewport* viewport, RenderTarget& rt);
+    static void ViewportPaintWorld(const Viewport* viewport, RenderTarget& worldRT);
+    static void ViewportRenderScaled(RenderTarget& rt, const Viewport* viewport);
+
+    ViewportSmoothZoom gViewportSmoothZoom;
     static void ViewportUpdateFollowSprite(WindowBase* window);
     static void ViewportUpdateSmartFollowEntity(WindowBase* window);
     static void ViewportUpdateSmartFollowStaff(WindowBase* window, const Staff& peep);
@@ -832,7 +838,74 @@ namespace OpenRCT2
         if (rt.y >= viewport->pos.y + viewport->height)
             return;
 
+        if (gViewportSmoothZoom.viewport == viewport && gViewportSmoothZoom.scale != 1.0f && rt.bits != nullptr
+            && rt.zoom_level == ZoomLevel{ 0 })
+        {
+            ViewportRenderScaled(rt, viewport);
+            return;
+        }
+
         ViewportPaint(viewport, rt);
+    }
+
+    // Paints the viewport at its real zoom level into a scratch buffer covering the area that the
+    // scaled view needs, then nearest-neighbour stretches it into the target by the fractional scale.
+    static void ViewportRenderScaled(RenderTarget& rt, const Viewport* viewport)
+    {
+        const float scale = gViewportSmoothZoom.scale;
+        const float invScale = 1.0f / scale;
+        const float ax = gViewportSmoothZoom.anchorX;
+        const float ay = gViewportSmoothZoom.anchorY;
+
+        const int32_t dl = std::max(rt.x, viewport->pos.x);
+        const int32_t dt = std::max(rt.y, viewport->pos.y);
+        const int32_t dr = std::min(rt.x + rt.width, viewport->pos.x + viewport->width);
+        const int32_t db = std::min(rt.y + rt.height, viewport->pos.y + viewport->height);
+        if (dr <= dl || db <= dt)
+            return;
+
+        const int32_t sl = static_cast<int32_t>(std::floor(ax + (dl - ax) * invScale)) - 1;
+        const int32_t st = static_cast<int32_t>(std::floor(ay + (dt - ay) * invScale)) - 1;
+        const int32_t sr = static_cast<int32_t>(std::ceil(ax + (dr - ax) * invScale)) + 1;
+        const int32_t sb = static_cast<int32_t>(std::ceil(ay + (db - ay) * invScale)) + 1;
+        const int32_t sw = sr - sl;
+        const int32_t sh = sb - st;
+        if (sw <= 0 || sh <= 0 || sw > 16384 || sh > 16384)
+            return;
+
+        static std::vector<PaletteIndex> scratch;
+        scratch.assign(static_cast<size_t>(sw) * sh, PaletteIndex{});
+
+        RenderTarget worldRT;
+        worldRT.DrawingEngine = rt.DrawingEngine;
+        worldRT.bits = scratch.data();
+        worldRT.x = viewport->zoom.ApplyInversedTo(viewport->viewPos.x) + (sl - viewport->pos.x);
+        worldRT.y = viewport->zoom.ApplyInversedTo(viewport->viewPos.y) + (st - viewport->pos.y);
+        worldRT.width = sw;
+        worldRT.height = sh;
+        worldRT.pitch = 0;
+        worldRT.zoom_level = viewport->zoom;
+        ViewportPaintWorld(viewport, worldRT);
+
+        static std::vector<int32_t> columnMap;
+        columnMap.resize(dr - dl);
+        for (int32_t x = dl; x < dr; x++)
+        {
+            const int32_t sx = static_cast<int32_t>(std::floor(ax + (x + 0.5f - ax) * invScale)) - sl;
+            columnMap[x - dl] = std::clamp(sx, 0, sw - 1);
+        }
+        const int32_t stride = rt.LineStride();
+        for (int32_t y = dt; y < db; y++)
+        {
+            int32_t sy = static_cast<int32_t>(std::floor(ay + (y + 0.5f - ay) * invScale)) - st;
+            sy = std::clamp(sy, 0, sh - 1);
+            const PaletteIndex* src = scratch.data() + static_cast<size_t>(sy) * sw;
+            PaletteIndex* dst = rt.bits + static_cast<size_t>(y - rt.y) * stride + (dl - rt.x);
+            for (int32_t i = 0; i < dr - dl; i++)
+            {
+                dst[i] = src[columnMap[i]];
+            }
+        }
     }
 
     static void ViewportFillColumn(PaintSession& session)
@@ -904,6 +977,11 @@ namespace OpenRCT2
         worldRT.pitch = rt.LineStride() - worldRT.width;
         worldRT.zoom_level = viewport->zoom;
 
+        ViewportPaintWorld(viewport, worldRT);
+    }
+
+    static void ViewportPaintWorld(const Viewport* viewport, RenderTarget& worldRT)
+    {
         _paintColumns.clear();
 
         bool useMultithreading = Config::Get().general.multiThreading;
@@ -917,7 +995,7 @@ namespace OpenRCT2
         }
 
         bool useParallelDrawing = false;
-        if (useMultithreading && rt.DrawingEngine->GetFlags().has(DrawingEngineFlag::parallelDrawing))
+        if (useMultithreading && worldRT.DrawingEngine->GetFlags().has(DrawingEngineFlag::parallelDrawing))
         {
             useParallelDrawing = true;
         }

@@ -225,6 +225,8 @@ namespace OpenRCT2::Config
                 "default_inspection_interval", RideInspection::every30Minutes, Enum_RideInspectionInterval);
             model->lastRunVersion = reader->GetString("last_run_version", "");
             model->invertViewportDrag = reader->GetBoolean("invert_viewport_drag", false);
+            model->touchDragPan = reader->GetBoolean("touch_drag_pan", true);
+            model->touchSmoothZoom = reader->GetBoolean("touch_smooth_zoom", true);
             model->loadSaveSort = reader->GetEnum<FileBrowserSort>(
                 "load_save_sort", FileBrowserSort::nameAscending, Enum_FileBrowserSort);
             model->minimizeFullscreenFocusLoss = reader->GetBoolean("minimize_fullscreen_focus_loss", true);
@@ -331,6 +333,8 @@ namespace OpenRCT2::Config
             "default_inspection_interval", model->defaultInspectionInterval, Enum_RideInspectionInterval);
         writer->WriteString("last_run_version", model->lastRunVersion);
         writer->WriteBoolean("invert_viewport_drag", model->invertViewportDrag);
+        writer->WriteBoolean("touch_drag_pan", model->touchDragPan);
+        writer->WriteBoolean("touch_smooth_zoom", model->touchSmoothZoom);
         writer->WriteEnum<FileBrowserSort>("load_save_sort", model->loadSaveSort, Enum_FileBrowserSort);
         writer->WriteBoolean("minimize_fullscreen_focus_loss", model->minimizeFullscreenFocusLoss);
         writer->WriteBoolean("disable_screensaver", model->disableScreensaver);

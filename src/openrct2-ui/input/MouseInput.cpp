@@ -89,6 +89,14 @@ namespace OpenRCT2
     static void InputViewportDragBegin(WindowBase& w);
     static void InputViewportDragContinue();
     static void InputViewportDragEnd();
+    static bool TouchDragPanEligible(const WindowBase& w);
+
+    // One-finger touch panning: a touch that starts on a viewport (with no tool active) and moves
+    // further than this many (logical) pixels pans the view instead of clicking.
+    constexpr int32_t kTouchDragPanThreshold = 12;
+    static ScreenCoordsXY _touchDownCoords;
+    static bool _touchPanActive = false;
+    static bool _touchPanSuppressed = false;
     static void InputScrollBegin(WindowBase& w, WidgetIndex widgetIndex, const ScreenCoordsXY& screenCoords);
     static void InputScrollContinue(WindowBase& w, WidgetIndex widgetIndex, const ScreenCoordsXY& screenCoords);
     static void InputScrollEnd();
@@ -357,8 +365,14 @@ namespace OpenRCT2
                 {
                     InputViewportDragContinue();
                 }
+                else if (state == MouseState::leftRelease && _touchPanActive)
+                {
+                    _touchPanActive = false;
+                    InputViewportDragEnd();
+                }
                 else if (state == MouseState::rightRelease)
                 {
+                    _touchPanActive = false;
                     InputViewportDragEnd();
                     if (_ticksSinceDragStart.has_value() && gCurrentRealTimeTicks - _ticksSinceDragStart.value() < 500)
                     {
@@ -384,6 +398,21 @@ namespace OpenRCT2
                         if (w->viewport == nullptr)
                         {
                             _inputState = InputState::reset;
+                            break;
+                        }
+
+                        if (TouchDragPanEligible(*w))
+                        {
+                            auto delta = screenCoords - _touchDownCoords;
+                            if (std::abs(delta.x) > kTouchDragPanThreshold || std::abs(delta.y) > kTouchDragPanThreshold)
+                            {
+                                InputViewportDragBegin(*w);
+                                // Pan from the touch-down point so the map stays under the finger
+                                gInputDragLast = _touchDownCoords;
+                                _ticksSinceDragStart = std::nullopt;
+                                _touchPanActive = true;
+                                InputViewportDragContinue();
+                            }
                             break;
                         }
 
@@ -419,7 +448,7 @@ namespace OpenRCT2
                             }
                             else if (!gInputFlags.has(InputFlag::leftMousePressed))
                             {
-                                ViewportInteractionLeftClick(screenCoords);
+                                ViewportInteractionLeftClick(TouchDragPanEligible(*w) ? _touchDownCoords : screenCoords);
                             }
                         }
                         break;
@@ -534,6 +563,18 @@ namespace OpenRCT2
 
 #pragma region Viewport dragging
 
+    static bool TouchDragPanEligible(const WindowBase& w)
+    {
+        const CursorState* cursorState = ContextGetCursorState();
+        if (!cursorState->touch || !Config::Get().general.touchDragPan || _touchPanSuppressed)
+            return false;
+        if (gInputFlags.has(InputFlag::toolActive) || w.viewport == nullptr || w.flags.has(WindowFlag::noScrolling))
+            return false;
+        if (gLegacyScene == LegacyScene::trackDesignsManager || gLegacyScene == LegacyScene::titleSequence)
+            return false;
+        return &w == WindowGetMain() || w.classification == WindowClass::viewport;
+    }
+
     static void InputViewportDragBegin(WindowBase& w)
     {
         w.flags.unset(WindowFlag::scrollingToLocation);
@@ -562,7 +603,11 @@ namespace OpenRCT2
         WindowBase* w;
         Viewport* viewport;
 
-        auto newDragCoords = ContextGetCursorPosition();
+        const CursorState* cursorState = ContextGetCursorState();
+        if (_touchPanSuppressed)
+            return;
+
+        auto newDragCoords = cursorState->touch ? cursorState->position : ContextGetCursorPosition();
 
         auto differentialCoords = newDragCoords - gInputDragLast;
         if (differentialCoords.x == 0 && differentialCoords.y == 0)
@@ -616,7 +661,6 @@ namespace OpenRCT2
         }
 
 #ifndef __EMSCRIPTEN__
-        const CursorState* cursorState = ContextGetCursorState();
         if (cursorState->touch || Config::Get().general.invertViewportDrag)
         {
             gInputDragLast = newDragCoords;
@@ -634,6 +678,61 @@ namespace OpenRCT2
     {
         _inputState = InputState::reset;
         ContextShowCursor();
+    }
+
+    static void ClearMouseInputQueue()
+    {
+        _mouseInputQueueReadIndex = _mouseInputQueueWriteIndex;
+    }
+
+    void InputCancelTouchPan()
+    {
+        const CursorState* cursorState = ContextGetCursorState();
+        const bool touchViewport = cursorState->touch
+            && (_inputState == InputState::viewportRight || _inputState == InputState::viewportLeft);
+        if (_touchPanActive || _inputState == InputState::viewportRight)
+        {
+            _touchPanActive = false;
+            _ticksSinceDragStart = std::nullopt;
+            InputViewportDragEnd();
+        }
+        else if (touchViewport)
+        {
+            // Pending tap or tool-drag on a viewport: drop it without a click or tool-up.
+            _inputState = InputState::reset;
+            _touchPanActive = false;
+            _ticksSinceDragStart = std::nullopt;
+        }
+        _touchPanSuppressed = true;
+        gInputDragLast = cursorState->position;
+        _touchDownCoords = cursorState->position;
+        ClearMouseInputQueue();
+    }
+
+    void InputResumeTouchPan()
+    {
+        _touchPanSuppressed = false;
+    }
+
+    void InputResetTouchPanForNewFinger()
+    {
+        const CursorState* cursorState = ContextGetCursorState();
+        if (_touchPanActive || (cursorState->touch && _inputState == InputState::viewportRight))
+        {
+            _touchPanActive = false;
+            _ticksSinceDragStart = std::nullopt;
+            InputViewportDragEnd();
+        }
+        else if (cursorState->touch && _inputState == InputState::viewportLeft)
+        {
+            _inputState = InputState::reset;
+            _touchPanActive = false;
+            _ticksSinceDragStart = std::nullopt;
+        }
+        _touchPanActive = false;
+        _touchPanSuppressed = false;
+        gInputDragLast = cursorState->position;
+        _touchDownCoords = cursorState->position;
     }
 
 #pragma endregion
@@ -1089,6 +1188,8 @@ namespace OpenRCT2
             case WidgetType::viewport:
                 _inputState = InputState::viewportLeft;
                 gInputDragLast = screenCoords;
+                _touchDownCoords = screenCoords;
+                _touchPanActive = false;
                 _dragWidget.windowClassification = windowClass;
                 _dragWidget.windowNumber = windowNumber;
                 if (gInputFlags.has(InputFlag::toolActive))

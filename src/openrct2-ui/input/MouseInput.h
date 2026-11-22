@@ -36,6 +36,13 @@ namespace OpenRCT2
 
     void StoreMouseInput(MouseState state, const ScreenCoordsXY& screenCoords);
 
+    // Cancel an in-progress one-finger touch pan or pending viewport tap, and
+    // suppress further touch panning until InputResumeTouchPan() is called.
+    void InputCancelTouchPan();
+    void InputResumeTouchPan();
+    // Drop leftover pan/drag origins so a new first finger starts cleanly.
+    void InputResetTouchPanForNewFinger();
+
     void InputScrollViewport(const ScreenCoordsXY& screenCoords);
     void InputScrollViewportSmooth(const ScreenCoordsXY& screenCoords);
     void InputScrollViewportSmooth(const ScreenCoordsXY& screenCoords, WindowBase* targetWindow);
