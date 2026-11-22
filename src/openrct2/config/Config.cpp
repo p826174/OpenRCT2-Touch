@@ -233,6 +233,7 @@ namespace OpenRCT2::Config
             model->touchLongPressRightClick = reader->GetBoolean("touch_long_press_right_click", true);
             model->touchGhostPlace = reader->GetBoolean("touch_ghost_place", true);
             model->touchPathDraw = reader->GetBoolean("touch_path_draw", true);
+            model->touchSingleWindow = reader->GetBoolean("touch_single_window", true);
             model->touchTrackBar = reader->GetBoolean("touch_track_bar", true);
             model->touchBigTopToolbar = reader->GetBoolean("touch_big_top_toolbar", true);
             model->loadSaveSort = reader->GetEnum<FileBrowserSort>(
@@ -349,6 +350,7 @@ namespace OpenRCT2::Config
         writer->WriteBoolean("touch_long_press_right_click", model->touchLongPressRightClick);
         writer->WriteBoolean("touch_ghost_place", model->touchGhostPlace);
         writer->WriteBoolean("touch_path_draw", model->touchPathDraw);
+        writer->WriteBoolean("touch_single_window", model->touchSingleWindow);
         writer->WriteBoolean("touch_track_bar", model->touchTrackBar);
         writer->WriteBoolean("touch_big_top_toolbar", model->touchBigTopToolbar);
         writer->WriteEnum<FileBrowserSort>("load_save_sort", model->loadSaveSort, Enum_FileBrowserSort);

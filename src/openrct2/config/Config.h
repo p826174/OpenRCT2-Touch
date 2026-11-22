@@ -95,6 +95,7 @@ namespace OpenRCT2::Config
         bool touchLongPressRightClick;
         bool touchGhostPlace;
         bool touchPathDraw;
+        bool touchSingleWindow;
         bool touchTrackBar;
         bool touchBigTopToolbar;
         bool zoomToCursor;

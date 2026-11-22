@@ -9,6 +9,8 @@
 
 #include "WindowManager.h"
 
+#include <vector>
+
 #include "interface/Chat.h"
 #include "interface/FileBrowser.h"
 #include "interface/Theme.h"
@@ -25,7 +27,9 @@
 #include <openrct2/GameState.h>
 #include <openrct2/OpenRCT2.h>
 #include <openrct2/audio/Audio.h>
+#include <openrct2/Input.h>
 #include <openrct2/config/Config.h>
+#include <openrct2/interface/Window.h>
 #include <openrct2/core/Console.hpp>
 #include <openrct2/core/Guard.hpp>
 #include <openrct2/drawing/NewDrawing.h>
@@ -854,10 +858,85 @@ public:
                                std::max(TopToolbarHeight() + 1, (screenHeight - size.height) / 2) };
     }
 
+    static bool TouchWindowIsProtected(WindowClass cls, WindowFlags flags)
+    {
+        if (flags.hasAny(WindowFlag::stickToBack, WindowFlag::stickToFront))
+            return true;
+
+        switch (cls)
+        {
+            case WindowClass::mainWindow:
+            case WindowClass::topToolbar:
+            case WindowClass::gameStatusBar:
+            case WindowClass::parkInfoPanel:
+            case WindowClass::dateInfoPanel:
+            case WindowClass::tooltip:
+            case WindowClass::dropdown:
+            case WindowClass::mapTooltip:
+            case WindowClass::newsTicker:
+            case WindowClass::error:
+            case WindowClass::textinput:
+            case WindowClass::savePrompt:
+            case WindowClass::loadsave:
+            case WindowClass::loadsaveOverwritePrompt:
+            case WindowClass::demolishRidePrompt:
+            case WindowClass::firePrompt:
+            case WindowClass::resetShortcutKeysPrompt:
+            case WindowClass::progressWindow:
+            case WindowClass::objectLoadError:
+            case WindowClass::changeKeyboardShortcut:
+            case WindowClass::titleMenu:
+            case WindowClass::titleExit:
+            case WindowClass::titleLogo:
+            case WindowClass::titleOptions:
+            case WindowClass::titleVersion:
+            case WindowClass::scenarioSelect:
+            case WindowClass::touchToolbar:
+            case WindowClass::touchGhostConfirm:
+            case WindowClass::touchTrackBar:
+            case WindowClass::editorInventionListDrag:
+            case WindowClass::networkStatus:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    void TouchSingleWindowCloseOthers(WindowClass incoming, WindowFlags incomingFlags)
+    {
+        if (!Config::Get().general.touchSingleWindow)
+            return;
+        if (TouchWindowIsProtected(incoming, incomingFlags))
+            return;
+
+        std::vector<WindowBase*> toClose;
+        for (auto& w : gWindowList)
+        {
+            if (w->flags.has(WindowFlag::dead))
+                continue;
+            if (TouchWindowIsProtected(w->classification, w->flags))
+                continue;
+            toClose.push_back(w.get());
+        }
+
+        for (auto* w : toClose)
+        {
+            if (gInputFlags.has(InputFlag::toolActive) && gCurrentToolWidget.windowClassification == w->classification
+                && gCurrentToolWidget.windowNumber == w->number)
+            {
+                ToolCancel();
+            }
+            Close(*w);
+        }
+    }
+
     WindowBase* Create(
         std::unique_ptr<WindowBase>&& wp, WindowClass cls, ScreenCoordsXY pos, ScreenSize windowSize,
         WindowFlags flags) override
     {
+        TouchSingleWindowCloseOthers(cls, flags);
+
+
         windowSize.height += wp->getTitleBarDiffTarget();
 
         if (flags.has(WindowFlag::autoPosition))

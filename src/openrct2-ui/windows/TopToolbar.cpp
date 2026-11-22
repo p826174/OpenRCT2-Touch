@@ -32,6 +32,7 @@
 #include <openrct2/core/Numerics.hpp>
 #include <openrct2/core/String.hpp>
 #include <openrct2/drawing/Drawing.h>
+#include <openrct2/drawing/Rectangle.h>
 #include <openrct2/drawing/PaletteIndex.h>
 #include <openrct2/drawing/RenderTarget.h>
 #include <openrct2/drawing/Text.h>
@@ -1414,7 +1415,53 @@ namespace OpenRCT2::Ui::Windows
             _buttonWidth = screenWidth / count;
         }
 
-        // Render each visible 30x28 button at 1x into a scratch buffer and scale to fill its touch rect.
+        // Scale2x (AdvMAME): one source pixel becomes a 2x2 block using neighbour equality.
+        // Palette-index comparison is correct for these sprites, and the result is cached
+        // only for the duration of this draw (the source is already a 1x render).
+        static void Scale2xPixels(
+            const Drawing::PaletteIndex* src, int32_t srcStride, int32_t sx, int32_t sy, int32_t sw, int32_t sh,
+            std::vector<Drawing::PaletteIndex>& out)
+        {
+            const int32_t dw = sw * 2;
+            out.assign(static_cast<size_t>(dw * sh * 2), Drawing::PaletteIndex::transparent);
+            auto at = [&](int32_t x, int32_t y) {
+                x = std::clamp(x, 0, sw - 1);
+                y = std::clamp(y, 0, sh - 1);
+                return src[static_cast<size_t>(sy + y) * srcStride + (sx + x)];
+            };
+            for (int32_t y = 0; y < sh; y++)
+            {
+                for (int32_t x = 0; x < sw; x++)
+                {
+                    const auto B = at(x, y - 1);
+                    const auto D = at(x - 1, y);
+                    const auto E = at(x, y);
+                    const auto F = at(x + 1, y);
+                    const auto H = at(x, y + 1);
+                    auto e0 = E, e1 = E, e2 = E, e3 = E;
+                    if (B != H && D != F)
+                    {
+                        if (D == B)
+                            e0 = D;
+                        if (B == F)
+                            e1 = F;
+                        if (D == H)
+                            e2 = D;
+                        if (H == F)
+                            e3 = F;
+                    }
+                    const int32_t dx = x * 2;
+                    const int32_t dy = y * 2;
+                    out[static_cast<size_t>(dy) * dw + dx] = e0;
+                    out[static_cast<size_t>(dy) * dw + dx + 1] = e1;
+                    out[static_cast<size_t>(dy + 1) * dw + dx] = e2;
+                    out[static_cast<size_t>(dy + 1) * dw + dx + 1] = e3;
+                }
+            }
+        }
+
+        // Render each visible 30x28 button at 1x, draw crisp full-size chrome in the
+        // touch slot, then centre a Scale2x icon so the bitmap is not stretched to 68px.
         void DrawToolbarScaled(Drawing::RenderTarget& rt, const GameState_t& gameState, int32_t& imgId)
         {
             std::vector<WidgetIndex> visibleOrder;
@@ -1484,47 +1531,63 @@ namespace OpenRCT2::Ui::Windows
             const int32_t rtRight = rt.x + rt.width - 1;
             const int32_t rtBottom = rt.y + rt.height - 1;
             const int32_t dstLineStride = rt.LineStride();
-            std::vector<int32_t> srcXMap;
+            constexpr int32_t kBezel = 2;
+            std::vector<Drawing::PaletteIndex> scaled;
 
             for (size_t k = 0; k < visibleOrder.size(); k++)
             {
-                const auto& w = widgets[visibleOrder[k]];
+                const auto idx = visibleOrder[k];
+                const auto& w = widgets[idx];
                 const int32_t dstLeft = windowPos.x + w.left;
                 const int32_t dstRight = windowPos.x + w.right;
                 const int32_t dstTop = windowPos.y + w.top;
                 const int32_t dstBottom = windowPos.y + w.bottom;
+                if (dstRight < dstLeft || dstBottom < dstTop)
+                    continue;
+
+                // Full-size tan button with sharp 1-pixel walls (not a stretched 30x28 bezel).
+                const ScreenRect chromeRect{
+                    ScreenCoordsXY{ dstLeft, dstTop },
+                    ScreenCoordsXY{ dstRight, dstBottom },
+                };
+                const auto borderStyle = widgetIsPressed(*this, idx) || isToolActive(*this, idx)
+                    ? Drawing::Rectangle::BorderStyle::inset
+                    : Drawing::Rectangle::BorderStyle::outset;
+                Drawing::Rectangle::fillInset(rt, chromeRect, colours[w.colour], borderStyle);
+
+                const int32_t slotOriginX = static_cast<int32_t>(k) * kSlotW + kSlotPadX;
+                const int32_t innerX = slotOriginX + kBezel;
+                const int32_t innerY = kSlotPadY + kBezel;
+                const int32_t innerW = kDefaultButtonWidth - 2 * kBezel;
+                const int32_t innerH = kDefaultButtonHeight - 2 * kBezel;
+                if (innerW <= 0 || innerH <= 0)
+                    continue;
+
+                Scale2xPixels(scratch.data(), srcStride, innerX, innerY, innerW, innerH, scaled);
+                const int32_t scW = innerW * 2;
+                const int32_t scH = innerH * 2;
                 const int32_t dstW = dstRight - dstLeft + 1;
                 const int32_t dstH = dstBottom - dstTop + 1;
-                if (dstW <= 0 || dstH <= 0)
-                    continue;
+                const int32_t blitLeft = dstLeft + (dstW - scW) / 2;
+                const int32_t blitTop = dstTop + (dstH - scH) / 2;
 
-                const int32_t clipLeft = std::max(dstLeft, rt.x);
-                const int32_t clipRight = std::min(dstRight, rtRight);
-                const int32_t clipTop = std::max(dstTop, rt.y);
-                const int32_t clipBottom = std::min(dstBottom, rtBottom);
-                if (clipLeft > clipRight || clipTop > clipBottom)
-                    continue;
-
-                const int32_t clipW = clipRight - clipLeft + 1;
-                srcXMap.resize(static_cast<size_t>(clipW));
-                const int32_t slotOriginX = static_cast<int32_t>(k) * kSlotW + kSlotPadX;
-                for (int32_t i = 0; i < clipW; i++)
+                for (int32_t y = 0; y < scH; y++)
                 {
-                    const int32_t lx = (clipLeft + i) - dstLeft;
-                    srcXMap[i] = slotOriginX + (lx * kDefaultButtonWidth) / dstW;
-                }
-
-                for (int32_t y = clipTop; y <= clipBottom; y++)
-                {
-                    const int32_t ly = y - dstTop;
-                    const int32_t srcY = kSlotPadY + (ly * kDefaultButtonHeight) / dstH;
-                    const Drawing::PaletteIndex* srcRow = &scratch[static_cast<size_t>(srcY) * srcStride];
-                    Drawing::PaletteIndex* dstRow = rt.bits + static_cast<ptrdiff_t>(y - rt.y) * dstLineStride + (clipLeft - rt.x);
+                    const int32_t py = blitTop + y;
+                    if (py < rt.y || py > rtBottom)
+                        continue;
+                    const int32_t clipLeft = std::max(blitLeft, rt.x);
+                    const int32_t clipRight = std::min(blitLeft + scW - 1, rtRight);
+                    if (clipLeft > clipRight)
+                        continue;
+                    const Drawing::PaletteIndex* srcRow = &scaled[static_cast<size_t>(y) * scW + (clipLeft - blitLeft)];
+                    Drawing::PaletteIndex* dstRow
+                        = rt.bits + static_cast<ptrdiff_t>(py - rt.y) * dstLineStride + (clipLeft - rt.x);
+                    const int32_t clipW = clipRight - clipLeft + 1;
                     for (int32_t i = 0; i < clipW; i++)
                     {
-                        const auto px = srcRow[srcXMap[i]];
-                        if (px != Drawing::PaletteIndex::transparent)
-                            dstRow[i] = px;
+                        if (srcRow[i] != Drawing::PaletteIndex::transparent)
+                            dstRow[i] = srcRow[i];
                     }
                 }
             }

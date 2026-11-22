@@ -45,6 +45,7 @@
 #include <openrct2/world/ConstructionClearance.h>
 #include <openrct2/world/Footpath.h>
 #include <openrct2/world/FootpathDragSlope.h>
+#include <openrct2/world/TouchPathBridgePlan.h>
 #include <openrct2/world/Map.h>
 #include <openrct2/world/MapSelection.h>
 #include <openrct2/world/TileElementsView.h>
@@ -246,34 +247,13 @@ namespace OpenRCT2::Ui::Windows
     {
         CoordsXY xy{};
         int32_t groundZ{};
+        int32_t landZ{};
         FootpathSlope groundSlope{};
         int32_t waterZ{};
         bool valid{};
         bool submerged{};
     };
 
-    static Direction TouchStrokeDirection(const CoordsXY& from, const CoordsXY& to)
-    {
-        if (to.x > from.x)
-            return TILE_ELEMENT_DIRECTION_EAST;
-        if (to.x < from.x)
-            return TILE_ELEMENT_DIRECTION_WEST;
-        if (to.y > from.y)
-            return TILE_ELEMENT_DIRECTION_NORTH;
-        return TILE_ELEMENT_DIRECTION_SOUTH;
-    }
-
-    static int32_t TouchStrokeExitZ(const ProvisionalTile& tile, Direction toward)
-    {
-        if (tile.slope.type == FootpathSlopeType::sloped && tile.slope.direction == toward)
-            return tile.position.z + kPathHeightStep;
-        return tile.position.z;
-    }
-
-    // Inspect one stroke tile the same way r15 did, and flag tiles where a ground path
-    // would sit underwater. That is what produced the disconnected raised fragments:
-    // each tile was placed at its own terrain height, so riverbed pieces failed or
-    // landed at random depths instead of forming a continuous deck.
     static TouchStrokeTileInfo TouchStrokeInspect(const CoordsXY& t)
     {
         TouchStrokeTileInfo info;
@@ -284,170 +264,55 @@ namespace OpenRCT2::Ui::Windows
 
         info.valid = true;
         info.waterZ = surface->getWaterHeight();
+        info.landZ = surface->getBaseZ();
         auto placement = FootpathGetOnTerrainPlacement(*surface);
         resolveIrregularPlacement(placement, TileCoordsXY(t));
         info.groundZ = placement.baseZ;
         info.groundSlope = placement.slope;
-        info.submerged = info.waterZ > 0 && info.waterZ > info.groundZ;
+        // Standing water is water above the raw land, not above the raised path
+        // height. r16 used waterZ > groundZ, so sloped/raised bank tiles were
+        // treated as land and the river broke into disconnected planks.
+        info.submerged = info.waterZ > info.landZ;
         return info;
     }
 
-    // Raise minZ to the next path step above `from` (already aligned if minZ <= from).
-    static int32_t TouchStrokeSnapUp(int32_t from, int32_t minZ)
-    {
-        if (minZ <= from)
-            return from;
-        const int32_t steps = (minZ - from + kPathHeightStep - 1) / kPathHeightStep;
-        return from + steps * kPathHeightStep;
-    }
+    static_assert(TouchPath::kPlanPathHeightStep == kPathHeightStep);
+    static_assert(TouchPath::kPlanFootpathMinHeight == kFootpathMinHeight);
+    static_assert(TouchPath::kPlanFootpathMaxHeight == kFootpathMaxHeight);
 
-    // Build one elevated span [gapBegin, gapEnd). Returns false if the span cannot be a
-    // continuous connected deck (too short for the ramps, or above the height limit).
-    static bool TouchStrokeAppendBridge(
-        std::vector<TouchPlannedTile>& out, const std::vector<TouchStrokeTileInfo>& infos, int32_t gapBegin, int32_t gapEnd,
-        int32_t entryZ, int32_t landingZ, bool hasLanding, int32_t group)
-    {
-        const int32_t n = gapEnd - gapBegin;
-        if (n <= 0)
-            return false;
-
-        int32_t deckZ = entryZ;
-        if (hasLanding)
-            deckZ = TouchStrokeSnapUp(deckZ, landingZ);
-        for (int32_t i = gapBegin; i < gapEnd; i++)
-        {
-            if (infos[i].waterZ > deckZ)
-                deckZ = TouchStrokeSnapUp(deckZ, infos[i].waterZ);
-        }
-
-        if (deckZ < kFootpathMinHeight || deckZ > kFootpathMaxHeight)
-            return false;
-
-        const int32_t riseIn = std::max(0, (deckZ - entryZ) / kPathHeightStep);
-        const int32_t dropOut = hasLanding ? std::max(0, (deckZ - landingZ) / kPathHeightStep) : 0;
-        if (riseIn + dropOut > n)
-            return false;
-
-        std::vector<TouchPlannedTile> span;
-        span.reserve(static_cast<size_t>(n));
-        for (int32_t k = 0; k < n; k++)
-        {
-            const int32_t idx = gapBegin + k;
-            const auto& xy = infos[idx].xy;
-            Direction dir = TILE_ELEMENT_DIRECTION_EAST;
-            if (k + 1 < n)
-                dir = TouchStrokeDirection(xy, infos[idx + 1].xy);
-            else if (hasLanding && gapEnd < static_cast<int32_t>(infos.size()))
-                dir = TouchStrokeDirection(xy, infos[gapEnd].xy);
-            else if (k > 0)
-                dir = TouchStrokeDirection(infos[idx - 1].xy, xy);
-
-            ProvisionalTile pt{};
-            if (k < riseIn)
-            {
-                pt.position = CoordsXYZ(xy, entryZ + k * kPathHeightStep);
-                pt.slope = { FootpathSlopeType::sloped, dir };
-            }
-            else if (k >= n - dropOut)
-            {
-                const int32_t offset = k - (n - dropOut);
-                pt.position = CoordsXYZ(xy, deckZ - (offset + 1) * kPathHeightStep);
-                pt.slope = { FootpathSlopeType::sloped, DirectionReverse(dir) };
-            }
-            else
-            {
-                pt.position = CoordsXYZ(xy, deckZ);
-                pt.slope = { FootpathSlopeType::flat, 0 };
-            }
-
-            if (pt.position.z < kFootpathMinHeight || pt.position.z > kFootpathMaxHeight)
-                return false;
-            if (infos[idx].waterZ > pt.position.z)
-                return false;
-
-            span.push_back({ pt, group });
-        }
-
-        out.insert(out.end(), span.begin(), span.end());
-        return true;
-    }
-
-    // Turn the 2D line / L into placements: r15 ground paths on ordinary land, and a
-    // continuous elevated span wherever the line crosses water or a drop too steep for
-    // a single sloped path piece. If a span cannot be planned, it is skipped outright.
     static std::vector<TouchPlannedTile> TouchStrokePlanTiles(const std::vector<CoordsXY>& stroke)
     {
-        std::vector<TouchPlannedTile> out;
-        if (stroke.empty())
-            return out;
-
-        std::vector<TouchStrokeTileInfo> infos;
+        std::vector<TouchPath::TileInfo> infos;
         infos.reserve(stroke.size());
         for (const auto& t : stroke)
-            infos.push_back(TouchStrokeInspect(t));
-
-        const int32_t n = static_cast<int32_t>(infos.size());
-        int32_t group = 0;
-        int32_t i = 0;
-        while (i < n)
         {
-            const bool haveEntry = !out.empty();
-            int32_t entryZ = 0;
-            if (haveEntry)
+            const auto src = TouchStrokeInspect(t);
+            TouchPath::TileInfo info{};
+            info.x = t.x;
+            info.y = t.y;
+            info.groundZ = src.groundZ;
+            info.landZ = src.landZ;
+            info.waterZ = src.waterZ;
+            info.valid = src.valid;
+            info.hasWater = src.submerged;
+            if (src.groundSlope.type == FootpathSlopeType::sloped)
             {
-                const Direction toward = TouchStrokeDirection(
-                    { out.back().tile.position.x, out.back().tile.position.y }, infos[i].xy);
-                entryZ = TouchStrokeExitZ(out.back().tile, toward);
+                info.groundSlope = TouchPath::SlopeKind::sloped;
+                info.groundSlopeDir = src.groundSlope.direction;
             }
-
-            const bool dropTooFar = haveEntry && infos[i].valid && !infos[i].submerged
-                && (entryZ - infos[i].groundZ) > kPathHeightStep;
-            const bool needsGap = !infos[i].valid || infos[i].submerged || dropTooFar;
-
-            if (!needsGap)
-            {
-                out.push_back({ { CoordsXYZ(infos[i].xy, infos[i].groundZ), infos[i].groundSlope }, 0 });
-                i++;
-                continue;
-            }
-
-            const int32_t bankZ = haveEntry ? entryZ : 0;
-            int32_t j = i;
-            while (j < n)
-            {
-                if (!infos[j].valid || infos[j].submerged)
-                {
-                    j++;
-                    continue;
-                }
-                if (!haveEntry || infos[j].groundZ >= bankZ - kPathHeightStep)
-                    break;
-                j++;
-            }
-
-            if (j <= i)
-            {
-                // Adjacent cliff taller than one path step: cannot insert a bridge, keep r15.
-                if (infos[i].valid)
-                    out.push_back({ { CoordsXYZ(infos[i].xy, infos[i].groundZ), infos[i].groundSlope }, 0 });
-                i++;
-                continue;
-            }
-
-            const bool hasLanding = j < n && infos[j].valid && !infos[j].submerged;
-            if (!haveEntry && !hasLanding)
-            {
-                // Stroke is only water / invalid tiles — no bank to hang a deck from.
-                break;
-            }
-
-            const int32_t useEntryZ = haveEntry ? entryZ : infos[j].groundZ;
-            const int32_t landingZ = hasLanding ? infos[j].groundZ : useEntryZ;
-            group++;
-            TouchStrokeAppendBridge(out, infos, i, j, useEntryZ, landingZ, hasLanding, group);
-            i = j;
+            infos.push_back(info);
         }
 
+        const auto planned = TouchPath::PlanTiles(infos);
+        std::vector<TouchPlannedTile> out;
+        out.reserve(planned.size());
+        for (const auto& p : planned)
+        {
+            FootpathSlope slope{};
+            if (p.slope == TouchPath::SlopeKind::sloped)
+                slope = { FootpathSlopeType::sloped, p.slopeDir };
+            out.push_back({ { CoordsXYZ(p.x, p.y, p.z), slope }, p.group });
+        }
         return out;
     }
 
@@ -934,6 +799,12 @@ namespace OpenRCT2::Ui::Windows
 
         void onToolDrag(WidgetIndex widgetIndex, const ScreenCoordsXY& screenCoords) override
         {
+            if (widgetIndex == WIDX_CONSTRUCT_ON_LAND && WindowFootpathTouchStrokeEligible())
+            {
+                // Path strokes are confirmed as a batch from the planned ghost, not painted
+                // tile-by-tile at terrain height while the finger moves.
+                return;
+            }
             if (widgetIndex == WIDX_CONSTRUCT_ON_LAND)
             {
                 WindowFootpathPlacePathAtPoint(screenCoords);
