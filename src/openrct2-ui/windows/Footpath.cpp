@@ -71,6 +71,14 @@ namespace OpenRCT2::Ui::Windows
         }
     };
 
+    // group 0 = ordinary ground path (place whatever succeeds). group > 0 = one bridge span,
+    // which is kept only if every tile in that span can be placed (no floating fragments).
+    struct TouchPlannedTile
+    {
+        ProvisionalTile tile{};
+        int32_t group{};
+    };
+
     /**
      * Resolve an irregular slope placement (e.g., corner-raised terrain) by calculating the
      * max surface height and treating it as a flat path. This allows placement on uneven terrain.
@@ -99,6 +107,9 @@ namespace OpenRCT2::Ui::Windows
     static money64 FootpathProvisionalSet(
         ObjectEntryIndex type, ObjectEntryIndex railingsType, const CoordsXY& footpathLocA, const CoordsXY& footpathLocB,
         int32_t startZ, std::span<const ProvisionalTile> tiles, PathConstructFlags constructFlags);
+    static money64 FootpathProvisionalSetGrouped(
+        ObjectEntryIndex type, ObjectEntryIndex railingsType, const CoordsXY& footpathLocA, const CoordsXY& footpathLocB,
+        int32_t startZ, std::span<const TouchPlannedTile> tiles, PathConstructFlags constructFlags);
 
     enum class PathConstructionMode : uint8_t
     {
@@ -229,6 +240,215 @@ namespace OpenRCT2::Ui::Windows
         }
 
         _touchStrokeLast = _touchStroke.back();
+    }
+
+    struct TouchStrokeTileInfo
+    {
+        CoordsXY xy{};
+        int32_t groundZ{};
+        FootpathSlope groundSlope{};
+        int32_t waterZ{};
+        bool valid{};
+        bool submerged{};
+    };
+
+    static Direction TouchStrokeDirection(const CoordsXY& from, const CoordsXY& to)
+    {
+        if (to.x > from.x)
+            return TILE_ELEMENT_DIRECTION_EAST;
+        if (to.x < from.x)
+            return TILE_ELEMENT_DIRECTION_WEST;
+        if (to.y > from.y)
+            return TILE_ELEMENT_DIRECTION_NORTH;
+        return TILE_ELEMENT_DIRECTION_SOUTH;
+    }
+
+    static int32_t TouchStrokeExitZ(const ProvisionalTile& tile, Direction toward)
+    {
+        if (tile.slope.type == FootpathSlopeType::sloped && tile.slope.direction == toward)
+            return tile.position.z + kPathHeightStep;
+        return tile.position.z;
+    }
+
+    // Inspect one stroke tile the same way r15 did, and flag tiles where a ground path
+    // would sit underwater. That is what produced the disconnected raised fragments:
+    // each tile was placed at its own terrain height, so riverbed pieces failed or
+    // landed at random depths instead of forming a continuous deck.
+    static TouchStrokeTileInfo TouchStrokeInspect(const CoordsXY& t)
+    {
+        TouchStrokeTileInfo info;
+        info.xy = t;
+        auto* surface = MapGetSurfaceElementAt(TileCoordsXY(t));
+        if (surface == nullptr)
+            return info;
+
+        info.valid = true;
+        info.waterZ = surface->getWaterHeight();
+        auto placement = FootpathGetOnTerrainPlacement(*surface);
+        resolveIrregularPlacement(placement, TileCoordsXY(t));
+        info.groundZ = placement.baseZ;
+        info.groundSlope = placement.slope;
+        info.submerged = info.waterZ > 0 && info.waterZ > info.groundZ;
+        return info;
+    }
+
+    // Raise minZ to the next path step above `from` (already aligned if minZ <= from).
+    static int32_t TouchStrokeSnapUp(int32_t from, int32_t minZ)
+    {
+        if (minZ <= from)
+            return from;
+        const int32_t steps = (minZ - from + kPathHeightStep - 1) / kPathHeightStep;
+        return from + steps * kPathHeightStep;
+    }
+
+    // Build one elevated span [gapBegin, gapEnd). Returns false if the span cannot be a
+    // continuous connected deck (too short for the ramps, or above the height limit).
+    static bool TouchStrokeAppendBridge(
+        std::vector<TouchPlannedTile>& out, const std::vector<TouchStrokeTileInfo>& infos, int32_t gapBegin, int32_t gapEnd,
+        int32_t entryZ, int32_t landingZ, bool hasLanding, int32_t group)
+    {
+        const int32_t n = gapEnd - gapBegin;
+        if (n <= 0)
+            return false;
+
+        int32_t deckZ = entryZ;
+        if (hasLanding)
+            deckZ = TouchStrokeSnapUp(deckZ, landingZ);
+        for (int32_t i = gapBegin; i < gapEnd; i++)
+        {
+            if (infos[i].waterZ > deckZ)
+                deckZ = TouchStrokeSnapUp(deckZ, infos[i].waterZ);
+        }
+
+        if (deckZ < kFootpathMinHeight || deckZ > kFootpathMaxHeight)
+            return false;
+
+        const int32_t riseIn = std::max(0, (deckZ - entryZ) / kPathHeightStep);
+        const int32_t dropOut = hasLanding ? std::max(0, (deckZ - landingZ) / kPathHeightStep) : 0;
+        if (riseIn + dropOut > n)
+            return false;
+
+        std::vector<TouchPlannedTile> span;
+        span.reserve(static_cast<size_t>(n));
+        for (int32_t k = 0; k < n; k++)
+        {
+            const int32_t idx = gapBegin + k;
+            const auto& xy = infos[idx].xy;
+            Direction dir = TILE_ELEMENT_DIRECTION_EAST;
+            if (k + 1 < n)
+                dir = TouchStrokeDirection(xy, infos[idx + 1].xy);
+            else if (hasLanding && gapEnd < static_cast<int32_t>(infos.size()))
+                dir = TouchStrokeDirection(xy, infos[gapEnd].xy);
+            else if (k > 0)
+                dir = TouchStrokeDirection(infos[idx - 1].xy, xy);
+
+            ProvisionalTile pt{};
+            if (k < riseIn)
+            {
+                pt.position = CoordsXYZ(xy, entryZ + k * kPathHeightStep);
+                pt.slope = { FootpathSlopeType::sloped, dir };
+            }
+            else if (k >= n - dropOut)
+            {
+                const int32_t offset = k - (n - dropOut);
+                pt.position = CoordsXYZ(xy, deckZ - (offset + 1) * kPathHeightStep);
+                pt.slope = { FootpathSlopeType::sloped, DirectionReverse(dir) };
+            }
+            else
+            {
+                pt.position = CoordsXYZ(xy, deckZ);
+                pt.slope = { FootpathSlopeType::flat, 0 };
+            }
+
+            if (pt.position.z < kFootpathMinHeight || pt.position.z > kFootpathMaxHeight)
+                return false;
+            if (infos[idx].waterZ > pt.position.z)
+                return false;
+
+            span.push_back({ pt, group });
+        }
+
+        out.insert(out.end(), span.begin(), span.end());
+        return true;
+    }
+
+    // Turn the 2D line / L into placements: r15 ground paths on ordinary land, and a
+    // continuous elevated span wherever the line crosses water or a drop too steep for
+    // a single sloped path piece. If a span cannot be planned, it is skipped outright.
+    static std::vector<TouchPlannedTile> TouchStrokePlanTiles(const std::vector<CoordsXY>& stroke)
+    {
+        std::vector<TouchPlannedTile> out;
+        if (stroke.empty())
+            return out;
+
+        std::vector<TouchStrokeTileInfo> infos;
+        infos.reserve(stroke.size());
+        for (const auto& t : stroke)
+            infos.push_back(TouchStrokeInspect(t));
+
+        const int32_t n = static_cast<int32_t>(infos.size());
+        int32_t group = 0;
+        int32_t i = 0;
+        while (i < n)
+        {
+            const bool haveEntry = !out.empty();
+            int32_t entryZ = 0;
+            if (haveEntry)
+            {
+                const Direction toward = TouchStrokeDirection(
+                    { out.back().tile.position.x, out.back().tile.position.y }, infos[i].xy);
+                entryZ = TouchStrokeExitZ(out.back().tile, toward);
+            }
+
+            const bool dropTooFar = haveEntry && infos[i].valid && !infos[i].submerged
+                && (entryZ - infos[i].groundZ) > kPathHeightStep;
+            const bool needsGap = !infos[i].valid || infos[i].submerged || dropTooFar;
+
+            if (!needsGap)
+            {
+                out.push_back({ { CoordsXYZ(infos[i].xy, infos[i].groundZ), infos[i].groundSlope }, 0 });
+                i++;
+                continue;
+            }
+
+            const int32_t bankZ = haveEntry ? entryZ : 0;
+            int32_t j = i;
+            while (j < n)
+            {
+                if (!infos[j].valid || infos[j].submerged)
+                {
+                    j++;
+                    continue;
+                }
+                if (!haveEntry || infos[j].groundZ >= bankZ - kPathHeightStep)
+                    break;
+                j++;
+            }
+
+            if (j <= i)
+            {
+                // Adjacent cliff taller than one path step: cannot insert a bridge, keep r15.
+                if (infos[i].valid)
+                    out.push_back({ { CoordsXYZ(infos[i].xy, infos[i].groundZ), infos[i].groundSlope }, 0 });
+                i++;
+                continue;
+            }
+
+            const bool hasLanding = j < n && infos[j].valid && !infos[j].submerged;
+            if (!haveEntry && !hasLanding)
+            {
+                // Stroke is only water / invalid tiles — no bank to hang a deck from.
+                break;
+            }
+
+            const int32_t useEntryZ = haveEntry ? entryZ : infos[j].groundZ;
+            const int32_t landingZ = hasLanding ? infos[j].groundZ : useEntryZ;
+            group++;
+            TouchStrokeAppendBridge(out, infos, i, j, useEntryZ, landingZ, hasLanding, group);
+            i = j;
+        }
+
+        return out;
     }
 
     static CoordsXYZ _footpathConstructFromPosition;
@@ -621,13 +841,16 @@ namespace OpenRCT2::Ui::Windows
                 return;
             _provisionalFootpath.flags.unset(ProvisionalPathFlag::forceRecheck);
 
-            std::vector<ProvisionalTile> tiles;
-            tiles.reserve(_touchStroke.size());
-            for (const auto& t : _touchStroke)
+            const auto planned = TouchStrokePlanTiles(_touchStroke);
+            if (planned.empty())
             {
-                auto placement = FootpathGetOnTerrainPlacement(TileCoordsXY(t));
-                resolveIrregularPlacement(placement, TileCoordsXY(t));
-                tiles.push_back({ CoordsXYZ(t, placement.baseZ), placement.slope });
+                FootpathUpdateProvisional();
+                if (_windowFootpathCost != kMoney64Undefined)
+                {
+                    _windowFootpathCost = kMoney64Undefined;
+                    invalidateWidget(WIDX_CONSTRUCT);
+                }
+                return;
             }
 
             gMapSelectFlags.unset(MapSelectFlag::enableArrow);
@@ -638,8 +861,9 @@ namespace OpenRCT2::Ui::Windows
 
             auto pathType = gFootpathSelection.getSelectedSurface();
             auto constructFlags = FootpathCreateConstructFlags(pathType);
-            const auto cost = FootpathProvisionalSet(
-                pathType, gFootpathSelection.railings, _touchStroke.front(), _touchStroke.back(), 0, tiles, constructFlags);
+            const auto cost = FootpathProvisionalSetGrouped(
+                pathType, gFootpathSelection.railings, _touchStroke.front(), _touchStroke.back(), 0, planned,
+                constructFlags);
             if (_windowFootpathCost != cost)
             {
                 _windowFootpathCost = cost;
@@ -2328,6 +2552,134 @@ namespace OpenRCT2::Ui::Windows
             else
             {
                 // Going up in the world!
+                VirtualFloorSetHeight(successfulTiles[0].position.z + kLandHeightStep);
+            }
+        }
+
+        return anySuccessful ? cost : kMoney64Undefined;
+    }
+
+    static bool TouchStrokeTryPlaceGhost(
+        const ProvisionalTile& tile, ObjectEntryIndex type, ObjectEntryIndex railingsType,
+        PathConstructFlags constructFlags, GameActions::Result& res)
+    {
+        auto footpathPlaceAction = GameActions::FootpathPlaceAction(
+            tile.position, tile.slope, type, railingsType, kInvalidDirection, constructFlags);
+        footpathPlaceAction.SetFlags({ CommandFlag::ghost, CommandFlag::allowDuringPaused });
+        res = GameActions::Execute(&footpathPlaceAction, getGameState());
+        return res.error == GameActions::Status::ok || res.error == GameActions::Status::itemAlreadyPlaced;
+    }
+
+    static void TouchStrokeRemoveGhost(const ProvisionalTile& tile)
+    {
+        auto action = GameActions::FootpathRemoveAction(tile.position);
+        action.SetFlags({ CommandFlag::allowDuringPaused, CommandFlag::noSpend, CommandFlag::ghost });
+        GameActions::Execute(&action, getGameState());
+    }
+
+    // Like FootpathProvisionalSet, but a bridge group is all-or-nothing so a blocked or
+    // too-high span cannot leave disconnected fragments over water.
+    static money64 FootpathProvisionalSetGrouped(
+        ObjectEntryIndex type, ObjectEntryIndex railingsType, const CoordsXY& footpathLocA, const CoordsXY& footpathLocB,
+        int32_t startZ, const std::span<const TouchPlannedTile> tiles, PathConstructFlags constructFlags)
+    {
+        FootpathRemoveProvisional();
+
+        GameActions::Result res;
+        std::vector<ProvisionalTile> successfulTiles{};
+        money64 cost = 0;
+
+        const int32_t n = static_cast<int32_t>(tiles.size());
+        int32_t i = 0;
+        while (i < n)
+        {
+            const int32_t group = tiles[i].group;
+            if (group == 0)
+            {
+                if (TouchStrokeTryPlaceGhost(tiles[i].tile, type, railingsType, constructFlags, res))
+                {
+                    successfulTiles.emplace_back(tiles[i].tile);
+                    cost += res.cost;
+                }
+                i++;
+                continue;
+            }
+
+            int32_t j = i;
+            while (j < n && tiles[j].group == group)
+                j++;
+
+            std::vector<ProvisionalTile> span;
+            money64 spanCost = 0;
+            bool spanOk = true;
+            for (int32_t k = i; k < j; k++)
+            {
+                if (TouchStrokeTryPlaceGhost(tiles[k].tile, type, railingsType, constructFlags, res))
+                {
+                    span.emplace_back(tiles[k].tile);
+                    spanCost += res.cost;
+                }
+                else
+                {
+                    spanOk = false;
+                    break;
+                }
+            }
+
+            if (!spanOk)
+            {
+                for (const auto& tile : span)
+                    TouchStrokeRemoveGhost(tile);
+            }
+            else
+            {
+                successfulTiles.insert(successfulTiles.end(), span.begin(), span.end());
+                cost += spanCost;
+            }
+            i = j;
+        }
+
+        bool anySuccessful = (!successfulTiles.empty());
+        if (anySuccessful)
+        {
+            _provisionalFootpath.surfaceIndex = type;
+            _provisionalFootpath.railingsIndex = railingsType;
+            _provisionalFootpath.positionA = footpathLocA;
+            _provisionalFootpath.positionB = footpathLocB;
+            _provisionalFootpath.startZ = startZ;
+            _provisionalFootpath.tiles = successfulTiles;
+            _provisionalFootpath.constructFlags = constructFlags;
+            _provisionalFootpath.flags.set(ProvisionalPathFlag::placed);
+
+            if (gFootpathGroundFlags & ELEMENT_IS_UNDERGROUND)
+            {
+                ViewportSetVisibility(ViewportVisibility::undergroundViewOn);
+            }
+            else
+            {
+                ViewportSetVisibility(ViewportVisibility::undergroundViewOff);
+            }
+        }
+        else
+        {
+            _provisionalFootpath.tiles.clear();
+            _provisionalFootpath.lastError = res;
+        }
+
+        if (!isToolActive(WindowClass::scenery))
+        {
+            if (successfulTiles.empty())
+            {
+                VirtualFloorSetHeight(0);
+            }
+            else if (
+                successfulTiles[0].slope.type == FootpathSlopeType::flat
+                || successfulTiles[0].position.z < _footpathConstructFromPosition.z)
+            {
+                VirtualFloorSetHeight(successfulTiles[0].position.z);
+            }
+            else
+            {
                 VirtualFloorSetHeight(successfulTiles[0].position.z + kLandHeightStep);
             }
         }
