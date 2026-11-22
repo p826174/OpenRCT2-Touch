@@ -10,6 +10,7 @@
 #include <openrct2-ui/ProvisionalElements.h>
 #include <openrct2-ui/UiContext.h>
 #include <openrct2-ui/input/InputManager.h>
+#include <openrct2-ui/input/MouseInput.h>
 #include <openrct2-ui/interface/Dropdown.h>
 #include <openrct2-ui/interface/ViewportQuery.h>
 #include <openrct2-ui/interface/Widget.h>
@@ -26,6 +27,7 @@
 #include <openrct2/actions/footpath/FootpathPlaceAction.h>
 #include <openrct2/actions/footpath/FootpathRemoveAction.h>
 #include <openrct2/audio/Audio.h>
+#include <openrct2/config/Config.h>
 #include <openrct2/core/FlagHolder.hpp>
 #include <openrct2/drawing/Drawing.h>
 #include <openrct2/drawing/Text.h>
@@ -49,6 +51,9 @@
 #include <openrct2/world/tile_element/PathElement.h>
 #include <openrct2/world/tile_element/Slope.h>
 #include <openrct2/world/tile_element/SurfaceElement.h>
+
+#include <algorithm>
+#include <vector>
 
 using namespace OpenRCT2::Numerics;
 using OpenRCT2::GameActions::CommandFlag;
@@ -144,6 +149,11 @@ namespace OpenRCT2::Ui::Windows
     };
 
     static ProvisionalFootpath _provisionalFootpath;
+
+    // Touch draw-a-line path stroke (tile starts, in drawing order, no duplicates).
+    static std::vector<CoordsXY> _touchStroke;
+    static CoordsXY _touchStrokeLast;
+    static uint32_t _touchStrokeSerialSeen = 0xFFFFFFFF;
     static CoordsXYZ _footpathConstructFromPosition;
     static SlopePitch _footpathConstructSlope;
 
@@ -476,9 +486,111 @@ namespace OpenRCT2::Ui::Windows
             invalidate();
         }
 
+        void TouchStrokeClear()
+        {
+            _touchStroke.clear();
+            FootpathUpdateProvisional();
+            gMapSelectFlags.unset(MapSelectFlag::enable);
+            if (_windowFootpathCost != kMoney64Undefined)
+            {
+                _windowFootpathCost = kMoney64Undefined;
+                invalidateWidget(WIDX_CONSTRUCT);
+            }
+        }
+
+        // Touch: collect the tiles under the finger into one continuous (4-connected) stroke shown as ghosts.
+        void TouchStrokeUpdate(const ScreenCoordsXY& screenCoords)
+        {
+            const bool dragging = InputTouchGhostIsDragging();
+            if (!dragging && !InputTouchGhostIsParked())
+            {
+                if (!_touchStroke.empty() || _provisionalFootpath.flags.has(ProvisionalPathFlag::placed))
+                    TouchStrokeClear();
+                return;
+            }
+
+            bool changed = false;
+            const auto serial = InputTouchStrokeSerial();
+            if (serial != _touchStrokeSerialSeen)
+            {
+                _touchStrokeSerialSeen = serial;
+                _touchStroke.clear();
+                changed = true;
+            }
+
+            if (dragging || _touchStroke.empty())
+            {
+                if (auto mapPos = FootpathGetPlacePositionFromScreenPosition(screenCoords); mapPos.has_value())
+                {
+                    const auto tile = mapPos->toTileStart();
+                    if (_touchStroke.empty())
+                    {
+                        _touchStroke.push_back(tile);
+                        _touchStrokeLast = tile;
+                        changed = true;
+                    }
+                    else if (tile != _touchStrokeLast)
+                    {
+                        // Fill the gap with straight 4-connected steps (no diagonals).
+                        auto cur = _touchStrokeLast;
+                        while (cur != tile)
+                        {
+                            const int32_t dx = tile.x - cur.x;
+                            const int32_t dy = tile.y - cur.y;
+                            if (std::abs(dx) >= std::abs(dy))
+                                cur.x += dx > 0 ? kCoordsXYStep : -kCoordsXYStep;
+                            else
+                                cur.y += dy > 0 ? kCoordsXYStep : -kCoordsXYStep;
+                            if (std::find(_touchStroke.begin(), _touchStroke.end(), cur) == _touchStroke.end())
+                            {
+                                _touchStroke.push_back(cur);
+                                changed = true;
+                            }
+                        }
+                        _touchStrokeLast = tile;
+                    }
+                }
+            }
+
+            if (_touchStroke.empty())
+                return;
+            if (!changed && !_provisionalFootpath.flags.has(ProvisionalPathFlag::forceRecheck))
+                return;
+            _provisionalFootpath.flags.unset(ProvisionalPathFlag::forceRecheck);
+
+            std::vector<ProvisionalTile> tiles;
+            tiles.reserve(_touchStroke.size());
+            for (const auto& t : _touchStroke)
+            {
+                auto placement = FootpathGetOnTerrainPlacement(TileCoordsXY(t));
+                resolveIrregularPlacement(placement, TileCoordsXY(t));
+                tiles.push_back({ CoordsXYZ(t, placement.baseZ), placement.slope });
+            }
+
+            gMapSelectFlags.unset(MapSelectFlag::enableArrow);
+            gMapSelectFlags.set(MapSelectFlag::enable);
+            gMapSelectType = MapSelectType::full;
+            setMapSelectRange(_touchStrokeLast);
+            FootpathUpdateProvisional();
+
+            auto pathType = gFootpathSelection.getSelectedSurface();
+            auto constructFlags = FootpathCreateConstructFlags(pathType);
+            const auto cost = FootpathProvisionalSet(
+                pathType, gFootpathSelection.railings, _touchStroke.front(), _touchStroke.back(), 0, tiles, constructFlags);
+            if (_windowFootpathCost != cost)
+            {
+                _windowFootpathCost = cost;
+                invalidateWidget(WIDX_CONSTRUCT);
+            }
+        }
+
         void onToolUpdate(WidgetIndex widgetIndex, const ScreenCoordsXY& screenCoords) override
         {
-            if (widgetIndex == WIDX_CONSTRUCT_ON_LAND)
+            if (widgetIndex == WIDX_CONSTRUCT_ON_LAND && WindowFootpathTouchStrokeEligible())
+            {
+                TouchStrokeUpdate(screenCoords);
+            }
+            else if (widgetIndex == WIDX_CONSTRUCT_ON_LAND)
             {
                 WindowFootpathSetProvisionalPathAtPoint(screenCoords);
             }
@@ -507,7 +619,19 @@ namespace OpenRCT2::Ui::Windows
 
         void onToolDown(WidgetIndex widgetIndex, const ScreenCoordsXY& screenCoords) override
         {
-            if (widgetIndex == WIDX_CONSTRUCT_ON_LAND)
+            if (widgetIndex == WIDX_CONSTRUCT_ON_LAND && WindowFootpathTouchStrokeEligible())
+            {
+                // Confirmed stroke: place every ghost tile as one batch (normal actions, costs and errors).
+                if (!_touchStroke.empty())
+                {
+                    _footpathErrorOccurred = false;
+                    WindowFootpathPlacePath();
+                    _touchStroke.clear();
+                    _windowFootpathCost = kMoney64Undefined;
+                    invalidateWidget(WIDX_CONSTRUCT);
+                }
+            }
+            else if (widgetIndex == WIDX_CONSTRUCT_ON_LAND)
             {
                 WindowFootpathPlacePathAtPoint(screenCoords);
             }
@@ -2044,6 +2168,14 @@ namespace OpenRCT2::Ui::Windows
      *
      *  rct2: 0x0066CCE7
      */
+    bool WindowFootpathTouchStrokeEligible()
+    {
+        const CursorState* cursorState = ContextGetCursorState();
+        return cursorState != nullptr && cursorState->touch && Config::Get().general.touchPathDraw
+            && gInputFlags.has(InputFlag::toolActive) && gCurrentToolWidget.windowClassification == WindowClass::footpath
+            && gCurrentToolWidget.widgetIndex == WIDX_CONSTRUCT_ON_LAND;
+    }
+
     void ToggleFootpathWindow()
     {
         auto* windowMgr = GetWindowManager();

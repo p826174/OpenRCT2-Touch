@@ -401,6 +401,12 @@ namespace OpenRCT2::Ui::Windows
             colours[3] = ColourWithFlags{ Drawing::Colour::brightRed };
         }
 
+        void onPrepareDraw() override
+        {
+            // Path strokes follow the finger, so there is nothing to rotate.
+            setWidgetDisabled(WIDX_GC_ROTATE, gCurrentToolWidget.windowClassification == WindowClass::footpath);
+        }
+
         void onMouseUp(WidgetIndex widgetIndex) override
         {
             switch (widgetIndex)

@@ -115,6 +115,7 @@ namespace OpenRCT2
     static WindowNumber _touchGhostVpNumber = 0;
     static uint8_t _touchGhostRotation = 0;
     static WidgetRef _touchGhostTool{ WindowClass::null, 0, kWidgetIndexNull };
+    static uint32_t _touchStrokeSerial = 0;
     static bool TouchGhostPlaceEligible();
     static void TouchGhostEndDrag();
     bool gTouchRightClickMode = false;
@@ -465,6 +466,7 @@ namespace OpenRCT2
                             if (overSameViewport && gInputFlags.has(InputFlag::toolActive))
                             {
                                 const auto tapPos = _touchDownCoords;
+                                _touchStrokeSerial++;
                                 _touchGhostState = TouchGhostState::parked;
                                 _touchGhostHasParked = true;
                                 _touchGhostViewCoords = w->viewport->ScreenToViewportCoord(tapPos);
@@ -635,6 +637,7 @@ namespace OpenRCT2
 
     static void TouchGhostReset()
     {
+        _touchStrokeSerial++;
         _touchGhostState = TouchGhostState::none;
         _touchGhostHasParked = false;
         _touchGhostAwayPress = false;
@@ -704,6 +707,21 @@ namespace OpenRCT2
         TouchGhostReset();
     }
 
+    bool InputTouchGhostIsDragging()
+    {
+        return _touchGhostState == TouchGhostState::dragging;
+    }
+
+    bool InputTouchGhostIsParked()
+    {
+        return _touchGhostState == TouchGhostState::parked;
+    }
+
+    uint32_t InputTouchStrokeSerial()
+    {
+        return _touchStrokeSerial;
+    }
+
     static bool TouchGhostPlaceEligible()
     {
         const CursorState* cursorState = ContextGetCursorState();
@@ -715,6 +733,8 @@ namespace OpenRCT2
             case WindowClass::trackDesignPlace:
             case WindowClass::editorParkEntrance:
                 return true;
+            case WindowClass::footpath:
+                return Ui::Windows::WindowFootpathTouchStrokeEligible();
             case WindowClass::scenery:
             {
                 // Paint, eyedropper, scatter and walls (drag a line) keep the stock behaviour.
@@ -1386,6 +1406,8 @@ namespace OpenRCT2
                             {
                                 // Drag the ghost with the finger; it parks on lift and waits for Confirm.
                                 _touchGhostAwayPress = false;
+                                if (_touchGhostState != TouchGhostState::parked)
+                                    _touchStrokeSerial++; // fresh press: new stroke (near a parked one extends it)
                                 _touchGhostState = TouchGhostState::dragging;
                                 w->onToolUpdate(gCurrentToolWidget.widgetIndex, screenCoords);
                             }
