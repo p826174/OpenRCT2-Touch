@@ -14,6 +14,7 @@
 #include <openrct2/core/StringTypes.h>
 #include <openrct2/interface/WindowTypes.h>
 #include <openrct2/localisation/StringIdType.h>
+#include <openrct2/interface/ScreenCoords.hpp>
 #include <openrct2/world/ScenerySelection.h>
 #include <optional>
 #include <string_view>
@@ -355,6 +356,7 @@ namespace OpenRCT2::Ui::Windows
     // TitleExit
     WindowBase* TitleExitOpen();
     WindowBase* TouchToolbarOpen();
+    void TouchGhostConfirmSync(const std::optional<ScreenCoordsXY>& ghostPos);
 
     // TitleLogo
     WindowBase* TitleLogoOpen();

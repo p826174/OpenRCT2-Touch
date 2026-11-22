@@ -106,6 +106,7 @@ namespace OpenRCT2
         console = 224,
         custom = 225,
         touchToolbar = 226,
+        touchGhostConfirm = 227,
 
         null = 255,
     };

@@ -99,10 +99,23 @@ namespace OpenRCT2
     static bool _touchPanActive = false;
     static bool _touchPanSuppressed = false;
     bool gTouchInputUsed = false;
-    // Touch ghost placement: with a single-placement tool, the finger shows the ghost and the
-    // object is only placed when the finger lifts over the same viewport.
-    static bool _touchGhostPending = false;
+    // Touch ghost placement: with a single-placement tool, the finger drags the ghost around; on lift
+    // the ghost stays parked at that spot and is only placed when the player confirms it.
+    enum class TouchGhostState : uint8_t
+    {
+        none,
+        dragging,
+        parked,
+    };
+    static TouchGhostState _touchGhostState = TouchGhostState::none;
+    static bool _touchGhostHasParked = false;   // a parked ghost exists (kept while re-dragging)
+    static ScreenCoordsXY _touchGhostViewCoords; // parked spot in viewport (world-projected) coordinates
+    static WindowClass _touchGhostVpClass = WindowClass::null;
+    static WindowNumber _touchGhostVpNumber = 0;
+    static uint8_t _touchGhostRotation = 0;
+    static WidgetRef _touchGhostTool{ WindowClass::null, 0, kWidgetIndexNull };
     static bool TouchGhostPlaceEligible();
+    static void TouchGhostEndDrag();
     bool gTouchRightClickMode = false;
     static void InputScrollBegin(WindowBase& w, WidgetIndex widgetIndex, const ScreenCoordsXY& screenCoords);
     static void InputScrollContinue(WindowBase& w, WidgetIndex widgetIndex, const ScreenCoordsXY& screenCoords);
@@ -443,21 +456,24 @@ namespace OpenRCT2
                         break;
                     case MouseState::leftRelease:
                         _inputState = InputState::reset;
-                        if (_touchGhostPending)
+                        if (_touchGhostState == TouchGhostState::dragging)
                         {
-                            _touchGhostPending = false;
                             const bool overSameViewport = windowAtPoint == w && widget != nullptr
-                                && widget->type == WidgetType::viewport;
-                            auto* toolWindow = windowMgr->FindByNumber(
-                                gCurrentToolWidget.windowClassification, gCurrentToolWidget.windowNumber);
-                            if (overSameViewport && toolWindow != nullptr && gInputFlags.has(InputFlag::toolActive))
+                                && widget->type == WidgetType::viewport && w->viewport != nullptr;
+                            if (overSameViewport && gInputFlags.has(InputFlag::toolActive))
                             {
-                                gInputFlags.set(InputFlag::leftMousePressed);
-                                toolWindow->onToolDown(gCurrentToolWidget.widgetIndex, screenCoords);
-                                toolWindow = windowMgr->FindByNumber(
-                                    gCurrentToolWidget.windowClassification, gCurrentToolWidget.windowNumber);
-                                if (toolWindow != nullptr && gInputFlags.has(InputFlag::toolActive))
-                                    toolWindow->onToolUp(gCurrentToolWidget.widgetIndex, screenCoords);
+                                // Park the ghost here; it is placed only when confirmed.
+                                _touchGhostState = TouchGhostState::parked;
+                                _touchGhostHasParked = true;
+                                _touchGhostViewCoords = w->viewport->ScreenToViewportCoord(screenCoords);
+                                _touchGhostVpClass = w->classification;
+                                _touchGhostVpNumber = w->number;
+                                _touchGhostRotation = w->viewport->rotation;
+                                _touchGhostTool = gCurrentToolWidget;
+                            }
+                            else
+                            {
+                                TouchGhostEndDrag();
                             }
                             break;
                         }
@@ -588,6 +604,70 @@ namespace OpenRCT2
 #pragma endregion
 
 #pragma region Viewport dragging
+
+    // An unfinished drag goes back to the previously parked ghost, if there was one.
+    static void TouchGhostEndDrag()
+    {
+        if (_touchGhostState == TouchGhostState::dragging)
+            _touchGhostState = _touchGhostHasParked ? TouchGhostState::parked : TouchGhostState::none;
+    }
+
+    static void TouchGhostReset()
+    {
+        _touchGhostState = TouchGhostState::none;
+        _touchGhostHasParked = false;
+    }
+
+    static bool TouchGhostToolMatches()
+    {
+        return gInputFlags.has(InputFlag::toolActive)
+            && gCurrentToolWidget.windowClassification == _touchGhostTool.windowClassification
+            && gCurrentToolWidget.windowNumber == _touchGhostTool.windowNumber
+            && gCurrentToolWidget.widgetIndex == _touchGhostTool.widgetIndex;
+    }
+
+    // Screen position of the parked ghost for the current view (follows pans and zooms).
+    static std::optional<ScreenCoordsXY> TouchGhostParkedScreenPos()
+    {
+        if (_touchGhostState != TouchGhostState::parked || !TouchGhostToolMatches())
+            return std::nullopt;
+        auto* vpWindow = GetWindowManager()->FindByNumber(_touchGhostVpClass, _touchGhostVpNumber);
+        if (vpWindow == nullptr || vpWindow->viewport == nullptr)
+            return std::nullopt;
+        const auto* vp = vpWindow->viewport;
+        if (vp->rotation != _touchGhostRotation)
+            return std::nullopt;
+        return ScreenCoordsXY{ vp->pos.x + vp->zoom.ApplyInversedTo(_touchGhostViewCoords.x - vp->viewPos.x),
+                               vp->pos.y + vp->zoom.ApplyInversedTo(_touchGhostViewCoords.y - vp->viewPos.y) };
+    }
+
+    std::optional<ScreenCoordsXY> InputTouchGhostParkedPos()
+    {
+        return TouchGhostParkedScreenPos();
+    }
+
+    void InputTouchGhostConfirm()
+    {
+        const auto pos = TouchGhostParkedScreenPos();
+        TouchGhostReset();
+        if (!pos.has_value())
+            return;
+        auto* windowMgr = GetWindowManager();
+        auto* toolWindow = windowMgr->FindByNumber(gCurrentToolWidget.windowClassification, gCurrentToolWidget.windowNumber);
+        if (toolWindow == nullptr)
+            return;
+        // Exactly what a click at the ghost's spot does, so costs and errors behave normally.
+        gInputFlags.set(InputFlag::leftMousePressed);
+        toolWindow->onToolDown(gCurrentToolWidget.widgetIndex, *pos);
+        toolWindow = windowMgr->FindByNumber(gCurrentToolWidget.windowClassification, gCurrentToolWidget.windowNumber);
+        if (toolWindow != nullptr && gInputFlags.has(InputFlag::toolActive))
+            toolWindow->onToolUp(gCurrentToolWidget.widgetIndex, *pos);
+    }
+
+    void InputTouchGhostDiscard()
+    {
+        TouchGhostReset();
+    }
 
     static bool TouchGhostPlaceEligible()
     {
@@ -754,7 +834,7 @@ namespace OpenRCT2
             _ticksSinceDragStart = std::nullopt;
         }
         _touchPanSuppressed = true;
-        _touchGhostPending = false;
+        TouchGhostEndDrag();
         gInputDragLast = cursorState->position;
         _touchDownCoords = cursorState->position;
         ClearMouseInputQueue();
@@ -788,7 +868,7 @@ namespace OpenRCT2
         }
         _touchPanActive = false;
         _touchPanSuppressed = false;
-        _touchGhostPending = false;
+        TouchGhostEndDrag();
         gInputDragLast = cursorState->position;
         _touchDownCoords = cursorState->position;
     }
@@ -1257,8 +1337,8 @@ namespace OpenRCT2
                     {
                         if (TouchGhostPlaceEligible())
                         {
-                            // Show the ghost at the finger; placement happens on lift.
-                            _touchGhostPending = true;
+                            // Drag the ghost with the finger; it parks on lift and waits for Confirm.
+                            _touchGhostState = TouchGhostState::dragging;
                             w->onToolUpdate(gCurrentToolWidget.widgetIndex, screenCoords);
                         }
                         else
@@ -1409,8 +1489,26 @@ namespace OpenRCT2
             if (w == nullptr)
                 ToolCancel();
             else if (InputGetState() != InputState::viewportRight)
-                w->onToolUpdate(gCurrentToolWidget.widgetIndex, screenCoords);
+            {
+                auto toolCoords = screenCoords;
+                if (_touchGhostState == TouchGhostState::parked)
+                {
+                    if (auto parkedPos = TouchGhostParkedScreenPos(); parkedPos.has_value())
+                        toolCoords = *parkedPos;
+                    else
+                        TouchGhostReset();
+                }
+                // Mid-pinch the view is being stretched, so leave a parked ghost where it is.
+                if (!(_touchGhostState == TouchGhostState::parked && gViewportSmoothZoom.viewport != nullptr))
+                    w->onToolUpdate(gCurrentToolWidget.widgetIndex, toolCoords);
+            }
         }
+        else if (_touchGhostState != TouchGhostState::none)
+        {
+            TouchGhostReset();
+        }
+        Ui::Windows::TouchGhostConfirmSync(
+            _touchGhostState == TouchGhostState::parked ? TouchGhostParkedScreenPos() : std::nullopt);
     }
 
     /**

@@ -10,8 +10,8 @@
 #pragma once
 
 #include <cstdint>
-
-struct ScreenCoordsXY;
+#include <openrct2/interface/ScreenCoords.hpp>
+#include <optional>
 
 namespace OpenRCT2
 {
@@ -44,6 +44,10 @@ namespace OpenRCT2
     void InputResetTouchPanForNewFinger();
     // True when a one-finger press on a viewport is pending as a tap (eligible to become a long-press).
     bool InputTouchLongPressEligible();
+    // Touch ghost placement: screen position of a parked (waiting for confirm) ghost, and its actions.
+    std::optional<ScreenCoordsXY> InputTouchGhostParkedPos();
+    void InputTouchGhostConfirm();
+    void InputTouchGhostDiscard();
 
     // Set once any touch input has been seen this session.
     extern bool gTouchInputUsed;
