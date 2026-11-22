@@ -32,6 +32,7 @@
 #include <openrct2/core/Numerics.hpp>
 #include <openrct2/core/String.hpp>
 #include <openrct2/drawing/Drawing.h>
+#include <openrct2/drawing/RenderTarget.h>
 #include <openrct2/drawing/Text.h>
 #include <openrct2/interface/ColourWithFlags.h>
 #include <openrct2/interface/Screenshot.h>
@@ -42,6 +43,7 @@
 #include <openrct2/ui/WindowManager.h>
 #include <openrct2/windows/Intent.h>
 #include <string>
+#include <vector>
 
 #ifdef __EMSCRIPTEN__
     #include <emscripten.h>
@@ -1345,11 +1347,108 @@ namespace OpenRCT2::Ui::Windows
             ApplyMapRotation();
             ApplyFootpathPressed();
             ApplyTouchButtonWidth();
+            ApplyToolbarHeight();
 
-            if (!Config::Get().interface.toolbarButtonsCentred)
+            if (TopToolbarIsTouchLarge())
+                AlignButtonsFullWidth();
+            else if (!Config::Get().interface.toolbarButtonsCentred)
                 AlignButtonsLeftRight();
             else
                 AlignButtonsCentre();
+        }
+
+        // Toolbar height follows TopToolbarHeight() (double height in touch layout).
+        void ApplyToolbarHeight()
+        {
+            const int16_t barHeight = static_cast<int16_t>(TopToolbarHeight());
+            if (height != barHeight + 1)
+            {
+                invalidate();
+                height = barHeight + 1;
+                minHeight = height;
+                maxHeight = height;
+                invalidate();
+            }
+            for (WidgetIndex i = 0; i < WIDX_SEPARATOR; i++)
+            {
+                widgets[i].top = 0;
+                widgets[i].bottom = barHeight;
+            }
+        }
+
+        // Touch layout: one continuous row of equal-width buttons across the whole screen width.
+        void AlignButtonsFullWidth()
+        {
+            const int32_t screenWidth = ContextGetWidth();
+            if (windowPos.x != 0 || width != screenWidth)
+            {
+                invalidate();
+                windowPos.x = 0;
+                width = screenWidth;
+                minWidth = width;
+                maxWidth = width;
+                invalidate();
+            }
+            widgets[WIDX_SEPARATOR].setVisible(false);
+
+            int32_t count = 0;
+            for (auto idx : kWidgetOrderCombined)
+                if (idx != WIDX_SEPARATOR && widgets[idx].isVisible())
+                    count++;
+            if (count == 0)
+                return;
+
+            int32_t x = 0;
+            int32_t i = 0;
+            for (auto idx : kWidgetOrderCombined)
+            {
+                if (idx == WIDX_SEPARATOR || !widgets[idx].isVisible())
+                    continue;
+                const int32_t next = (screenWidth * (i + 1)) / count;
+                widgets[idx].left = x;
+                widgets[idx].right = next - 1;
+                x = next;
+                i++;
+            }
+            _buttonWidth = screenWidth / count;
+        }
+
+        // Draw all toolbar sprites at 2x into a magnifying render target, centred in each button.
+        void DrawToolbarMagnified(Drawing::RenderTarget& rt, const GameState_t& gameState, int32_t& imgId)
+        {
+            struct SavedWidget
+            {
+                int16_t left, right, top, bottom;
+            };
+            std::vector<SavedWidget> saved(widgets.size());
+            const auto savedPos = windowPos;
+            const int32_t barHeight = height;
+            for (WidgetIndex i = 0; i < widgets.size(); i++)
+            {
+                auto& w = widgets[i];
+                saved[i] = { w.left, w.right, w.top, w.bottom };
+                const int32_t sx = savedPos.x + w.left + (w.width() - 2 * kDefaultButtonWidth) / 2;
+                const int32_t sy = savedPos.y + (barHeight - 2 * (kTopToolbarHeight + 1)) / 2;
+                w.left = static_cast<int16_t>(sx / 2);
+                w.top = static_cast<int16_t>(sy / 2);
+                w.right = w.left + kDefaultButtonWidth - 1;
+                w.bottom = w.top + kTopToolbarHeight;
+            }
+            windowPos = { 0, 0 };
+
+            auto zoomedRt = rt;
+            zoomedRt.zoom_level = ZoomLevel{ -1 };
+            OnDrawToolbar(zoomedRt, gameState, imgId, true);
+
+            windowPos = savedPos;
+            for (WidgetIndex i = 0; i < widgets.size(); i++)
+            {
+                auto& w = widgets[i];
+                w.left = saved[i].left;
+                w.right = saved[i].right;
+                w.top = saved[i].top;
+                w.bottom = saved[i].bottom;
+            }
         }
 
         void onDraw(Drawing::RenderTarget& rt) override
@@ -1358,17 +1457,41 @@ namespace OpenRCT2::Ui::Windows
             int32_t imgId;
 
             // Draw button sprites centred inside widened touch buttons, then restore hit areas.
+            const bool touchLarge = TopToolbarIsTouchLarge();
+            if (touchLarge && _buttonWidth >= 2 * kDefaultButtonWidth - 2)
+            {
+                DrawToolbarMagnified(rt, gameState, imgId);
+                return;
+            }
             const int32_t iconShift = std::max(0, (_buttonWidth - kDefaultButtonWidth) / 2);
+            const int32_t iconShiftY = touchLarge ? std::max(0, (height - (kTopToolbarHeight + 1)) / 2) : 0;
             for (WidgetIndex i = 0; i < WIDX_SEPARATOR; i++)
+            {
                 widgets[i].left += iconShift;
+                widgets[i].top += iconShiftY;
+            }
             OnDrawToolbar(rt, gameState, imgId);
             for (WidgetIndex i = 0; i < WIDX_SEPARATOR; i++)
+            {
                 widgets[i].left -= iconShift;
+                widgets[i].top -= iconShiftY;
+            }
         }
 
-        void OnDrawToolbar(Drawing::RenderTarget& rt, const GameState_t& gameState, int32_t& imgId)
+        void OnDrawToolbar(
+            Drawing::RenderTarget& rt, const GameState_t& gameState, int32_t& imgId, bool drawWidgetsUnclipped = false)
         {
-            WindowDrawWidgets(*this, rt);
+            if (drawWidgetsUnclipped)
+            {
+                // Widget coordinates are in magnified space here, so skip the screen-space clip test.
+                for (WidgetIndex i = 0; i < widgets.size(); i++)
+                    if (widgets[i].isVisible())
+                        onDrawWidget(i, rt);
+            }
+            else
+            {
+                WindowDrawWidgets(*this, rt);
+            }
 
             ScreenCoordsXY screenPos{};
             // Draw staff button image (setting masks to the staff colours)
@@ -1502,7 +1625,7 @@ namespace OpenRCT2::Ui::Windows
     {
         auto* windowMgr = GetWindowManager();
         auto* window = windowMgr->Create<TopToolbar>(
-            WindowClass::topToolbar, ScreenCoordsXY(0, 0), { ContextGetWidth(), kTopToolbarHeight + 1 },
+            WindowClass::topToolbar, ScreenCoordsXY(0, 0), { ContextGetWidth(), TopToolbarHeight() + 1 },
             { WindowFlag::stickToFront, WindowFlag::transparent, WindowFlag::noBackground, WindowFlag::noTitleBar });
 
         window->setWidgets(_topToolbarWidgets);

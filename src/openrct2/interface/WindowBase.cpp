@@ -142,6 +142,16 @@ namespace OpenRCT2
             viewport->pos.y += heightDifference;
     }
 
+    bool TopToolbarIsTouchLarge()
+    {
+        return Config::Get().interface.enlargedUi && Config::Get().general.touchBigTopToolbar;
+    }
+
+    uint16_t TopToolbarHeight()
+    {
+        return TopToolbarIsTouchLarge() ? kTopToolbarHeightTouch : kTopToolbarHeight;
+    }
+
     int16_t WindowBase::getTitleBarTargetHeight() const
     {
         return Config::Get().interface.enlargedUi ? kTitleHeightLarge : kTitleHeightNormal;

@@ -466,7 +466,7 @@ namespace OpenRCT2::Ui::Windows
         const int32_t screenWidth = ContextGetWidth();
         const int32_t screenHeight = ContextGetHeight();
         ScreenCoordsXY pos = { ghostPos->x - kConfirmWindowSize.width / 2, ghostPos->y - kConfirmWindowSize.height - 56 };
-        if (pos.y < kTopToolbarHeight + 1)
+        if (pos.y < TopToolbarHeight() + 1)
             pos.y = ghostPos->y + 40; // no room above: go below instead
         pos.x = std::clamp(pos.x, 0, std::max(0, screenWidth - kConfirmWindowSize.width));
         pos.y = std::clamp(pos.y, 0, std::max(0, screenHeight - kConfirmWindowSize.height));
@@ -502,7 +502,7 @@ namespace OpenRCT2::Ui::Windows
             y = 60;
         }
         x = std::clamp(x, 0, std::max(0, screenWidth - kWindowSize.width));
-        y = std::clamp(y, static_cast<int32_t>(kTopToolbarHeight) + 1, std::max(0, screenHeight - kWindowSize.height - 4));
+        y = std::clamp(y, static_cast<int32_t>(TopToolbarHeight()) + 1, std::max(0, screenHeight - kWindowSize.height - 4));
 
         return windowMgr->Create<TouchToolbarWindow>(
             WindowClass::touchToolbar, ScreenCoordsXY(x, y), kWindowSize,
