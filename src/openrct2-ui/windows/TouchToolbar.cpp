@@ -46,7 +46,7 @@ namespace OpenRCT2::Ui::Windows
     // Use the enlarged title height so resizeFrame() does not have to grow the caption
     // and squash widget index 2 (it treats that slot as the close button).
     static constexpr int32_t kCaptionHeight = kTitleHeightLarge;
-    static constexpr ScreenSize kWindowSize = { kGap + 3 * (kButtonSize + kGap), kCaptionHeight + kGap + 5 * (kButtonSize + kGap) };
+    static constexpr ScreenSize kWindowSize = { kGap + 3 * (kButtonSize + kGap), kCaptionHeight + kGap + 4 * (kButtonSize + kGap) };
 
     enum TouchToolbarWidgetIdx : WidgetIndex
     {
@@ -55,7 +55,7 @@ namespace OpenRCT2::Ui::Windows
         WIDX_CLOSE, // empty placeholder: resizeFrame() treats index 2 as the close box
         WIDX_CONFIRM,
         WIDX_DISCARD,
-        WIDX_ROTATE,
+        WIDX_RIDE_FLAG,
         WIDX_BUILD_RIDE,
         WIDX_SCENERY,
         WIDX_PATH,
@@ -65,7 +65,6 @@ namespace OpenRCT2::Ui::Windows
         WIDX_PAUSE,
         WIDX_SPEED,
         WIDX_CLOSE_ALL,
-        WIDX_RIDE_FLAG,
     };
 
     static constexpr ScreenCoordsXY ButtonPos(int32_t col, int32_t row)
@@ -79,7 +78,7 @@ namespace OpenRCT2::Ui::Windows
         makeWidget({ 0, 0 }, { 0, 0 }, WidgetType::empty, WindowColour::primary),
         makeWidget(ButtonPos(0, 0), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary), // confirm
         makeWidget(ButtonPos(1, 0), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary), // discard
-        makeWidget(ButtonPos(2, 0), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary), // rotate
+        makeWidget(ButtonPos(2, 0), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary), // ride flag
         makeWidget(ButtonPos(0, 1), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary), // rides
         makeWidget(ButtonPos(1, 1), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary), // scenery
         makeWidget(ButtonPos(2, 1), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary), // path
@@ -88,8 +87,7 @@ namespace OpenRCT2::Ui::Windows
         makeWidget(ButtonPos(2, 2), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary), // r-click
         makeWidget(ButtonPos(0, 3), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary), // pause
         makeWidget(ButtonPos(1, 3), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary), // speed
-        makeWidget(ButtonPos(2, 3), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary), // close all
-        makeWidget(ButtonPos(0, 4), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary)); // ride flag
+        makeWidget(ButtonPos(2, 3), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary)); // close all
 
     static void RunShortcut(std::string_view id)
     {
@@ -207,9 +205,6 @@ namespace OpenRCT2::Ui::Windows
                     break;
                 case WIDX_DISCARD:
                     InputTouchGhostDiscard();
-                    break;
-                case WIDX_ROTATE:
-                    RunShortcut(ShortcutId::kInterfaceRotateConstruction);
                     break;
                 case WIDX_BUILD_RIDE:
                     RunShortcut(ShortcutId::kInterfaceOpenNewRide);
@@ -356,7 +351,6 @@ namespace OpenRCT2::Ui::Windows
             drawWidgets(rt);
             DrawIcon(rt, WIDX_CONFIRM, kImageIndexUndefined, "Confirm");
             DrawIcon(rt, WIDX_DISCARD, kImageIndexUndefined, "Discard");
-            DrawIcon(rt, WIDX_ROTATE, SPR_ROTATE_ARROW, "Rotate");
             DrawIcon(rt, WIDX_BUILD_RIDE, SPR_TOOLBAR_CONSTRUCT_RIDE, "Rides");
             DrawIcon(rt, WIDX_SCENERY, SPR_TOOLBAR_SCENERY, "Scenery");
             DrawIcon(rt, WIDX_PATH, SPR_TOOLBAR_FOOTPATH, "Path");
@@ -376,14 +370,15 @@ namespace OpenRCT2::Ui::Windows
         }
     };
 
-    // Small borderless pair of buttons that floats just above a parked touch ghost.
+    // Borderless OK / Rotate / X bubble that floats just above a parked touch ghost.
     static constexpr int32_t kConfirmButton = 40;
-    static constexpr ScreenSize kConfirmWindowSize = { 2 * kConfirmButton + 3 * kGap, kConfirmButton + 2 * kGap };
+    static constexpr ScreenSize kConfirmWindowSize = { 3 * kConfirmButton + 4 * kGap, kConfirmButton + 2 * kGap };
 
     enum TouchGhostConfirmWidgetIdx : WidgetIndex
     {
         WIDX_GC_BACKGROUND,
         WIDX_GC_CONFIRM,
+        WIDX_GC_ROTATE,
         WIDX_GC_DISCARD,
     };
 
@@ -391,7 +386,9 @@ namespace OpenRCT2::Ui::Windows
         makeWidget({ 0, 0 }, kConfirmWindowSize, WidgetType::frame, WindowColour::primary),
         makeWidget({ kGap, kGap }, { kConfirmButton, kConfirmButton }, WidgetType::button, WindowColour::secondary),
         makeWidget({ 2 * kGap + kConfirmButton, kGap }, { kConfirmButton, kConfirmButton }, WidgetType::button,
-                   WindowColour::tertiary));
+                   WindowColour::tertiary),
+        makeWidget({ 3 * kGap + 2 * kConfirmButton, kGap }, { kConfirmButton, kConfirmButton }, WidgetType::button,
+                   WindowColour::quaternary));
 
     class TouchGhostConfirmWindow final : public Window
     {
@@ -400,8 +397,8 @@ namespace OpenRCT2::Ui::Windows
             setWidgets(_touchGhostConfirmWidgets);
             colours[0] = ColourWithFlags{ Drawing::Colour::grey };
             colours[1] = ColourWithFlags{ Drawing::Colour::brightGreen };
-            colours[2] = ColourWithFlags{ Drawing::Colour::brightRed };
-            colours[3] = ColourWithFlags{ Drawing::Colour::grey };
+            colours[2] = ColourWithFlags{ Drawing::Colour::yellow };
+            colours[3] = ColourWithFlags{ Drawing::Colour::brightRed };
         }
 
         void onMouseUp(WidgetIndex widgetIndex) override
@@ -411,27 +408,46 @@ namespace OpenRCT2::Ui::Windows
                 case WIDX_GC_CONFIRM:
                     InputTouchGhostConfirm();
                     break;
+                case WIDX_GC_ROTATE:
+                    // Rotate the parked ghost in place; the bubble stays open.
+                    RunShortcut(ShortcutId::kInterfaceRotateConstruction);
+                    break;
                 case WIDX_GC_DISCARD:
                     InputTouchGhostDiscard();
                     break;
             }
         }
 
-        void DrawLabel(Drawing::RenderTarget& rt, WidgetIndex idx, const char* label)
+        void DrawLabel(Drawing::RenderTarget& rt, WidgetIndex idx, ImageIndex sprite, const char* label)
         {
             const auto& widget = widgets[idx];
+            const ScreenCoordsXY topLeft = windowPos + ScreenCoordsXY{ widget.left, widget.top };
+            const int32_t centreX = topLeft.x + widget.width() / 2;
+            if (sprite != kImageIndexUndefined)
+            {
+                const auto* g1 = GfxGetG1Element(ImageId(sprite));
+                if (g1 != nullptr)
+                {
+                    const int32_t iconArea = widget.height() - 12;
+                    const ScreenCoordsXY spritePos = { centreX - g1->width / 2 - g1->xOffset,
+                                                       topLeft.y + std::max(0, (iconArea - g1->height) / 2) - g1->yOffset };
+                    GfxDrawSprite(rt, ImageId(sprite), spritePos);
+                }
+            }
             TextPaint paint{ ColourWithFlags{ Drawing::Colour::white }.withFlag(ColourFlag::withOutline, true) };
             paint.alignment = TextAlignment::centre;
-            paint.fontStyle = FontStyle::medium;
-            drawText(
-                rt, windowPos + ScreenCoordsXY{ widget.midX(), widget.top + widget.height() / 2 - 6 }, label, paint);
+            paint.fontStyle = sprite != kImageIndexUndefined ? FontStyle::small : FontStyle::medium;
+            const int32_t textY = sprite != kImageIndexUndefined ? topLeft.y + widget.height() - 12
+                                                                 : topLeft.y + widget.height() / 2 - 6;
+            drawText(rt, { centreX, textY }, label, paint);
         }
 
         void onDraw(Drawing::RenderTarget& rt) override
         {
             drawWidgets(rt);
-            DrawLabel(rt, WIDX_GC_CONFIRM, "OK");
-            DrawLabel(rt, WIDX_GC_DISCARD, "X");
+            DrawLabel(rt, WIDX_GC_CONFIRM, kImageIndexUndefined, "OK");
+            DrawLabel(rt, WIDX_GC_ROTATE, SPR_ROTATE_ARROW, "Rotate");
+            DrawLabel(rt, WIDX_GC_DISCARD, kImageIndexUndefined, "X");
         }
     };
 
@@ -459,7 +475,7 @@ namespace OpenRCT2::Ui::Windows
         {
             windowMgr->Create<TouchGhostConfirmWindow>(
                 WindowClass::touchGhostConfirm, pos, kConfirmWindowSize,
-                { WindowFlag::stickToFront, WindowFlag::noTitleBar, WindowFlag::noSnapping });
+                { WindowFlag::stickToFront, WindowFlag::noTitleBar, WindowFlag::noSnapping, WindowFlag::noAutoClose });
         }
         else if (existing->windowPos != pos)
         {
