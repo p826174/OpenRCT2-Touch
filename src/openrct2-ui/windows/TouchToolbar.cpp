@@ -14,6 +14,7 @@
 #include <openrct2-ui/input/MouseInput.h>
 #include <openrct2-ui/input/ShortcutIds.h>
 #include <openrct2-ui/input/ShortcutManager.h>
+#include <openrct2-ui/interface/Dropdown.h>
 #include <openrct2-ui/interface/Theme.h>
 #include <openrct2-ui/interface/Widget.h>
 #include <openrct2-ui/interface/Window.h>
@@ -25,7 +26,12 @@
 #include <openrct2/SpriteIds.h>
 #include <openrct2/actions/GameActionRunner.h>
 #include <openrct2/actions/general/GameSetSpeedAction.h>
+#include <openrct2/actions/ride/RideSetStatusAction.h>
 #include <openrct2/config/Config.h>
+#include <openrct2/core/EnumUtils.hpp>
+#include <openrct2/interface/WindowBase.h>
+#include <openrct2/localisation/StringIds.h>
+#include <openrct2/ride/Ride.h>
 #include <openrct2/drawing/Drawing.h>
 #include <openrct2/drawing/Drawing.Sprite.h>
 #include <openrct2/drawing/G1Element.h>
@@ -37,13 +43,16 @@ namespace OpenRCT2::Ui::Windows
 {
     static constexpr int32_t kButtonSize = 48;
     static constexpr int32_t kGap = 2;
-    static constexpr int32_t kCaptionHeight = 12;
-    static constexpr ScreenSize kWindowSize = { kGap + 3 * (kButtonSize + kGap), kCaptionHeight + kGap + 4 * (kButtonSize + kGap) };
+    // Use the enlarged title height so resizeFrame() does not have to grow the caption
+    // and squash widget index 2 (it treats that slot as the close button).
+    static constexpr int32_t kCaptionHeight = kTitleHeightLarge;
+    static constexpr ScreenSize kWindowSize = { kGap + 3 * (kButtonSize + kGap), kCaptionHeight + kGap + 5 * (kButtonSize + kGap) };
 
     enum TouchToolbarWidgetIdx : WidgetIndex
     {
         WIDX_BACKGROUND,
         WIDX_CAPTION,
+        WIDX_CLOSE, // empty placeholder: resizeFrame() treats index 2 as the close box
         WIDX_CONFIRM,
         WIDX_DISCARD,
         WIDX_ROTATE,
@@ -55,6 +64,8 @@ namespace OpenRCT2::Ui::Windows
         WIDX_RIGHT_CLICK,
         WIDX_PAUSE,
         WIDX_SPEED,
+        WIDX_CLOSE_ALL,
+        WIDX_RIDE_FLAG,
     };
 
     static constexpr ScreenCoordsXY ButtonPos(int32_t col, int32_t row)
@@ -65,6 +76,7 @@ namespace OpenRCT2::Ui::Windows
     static constexpr auto _touchToolbarWidgets = makeWidgets(
         makeWidget({ 0, 0 }, kWindowSize, WidgetType::frame, WindowColour::primary),
         makeWidget({ 0, 0 }, { kWindowSize.width, kCaptionHeight }, WidgetType::caption, WindowColour::primary),
+        makeWidget({ 0, 0 }, { 0, 0 }, WidgetType::empty, WindowColour::primary),
         makeWidget(ButtonPos(0, 0), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary), // confirm
         makeWidget(ButtonPos(1, 0), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary), // discard
         makeWidget(ButtonPos(2, 0), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary), // rotate
@@ -75,7 +87,9 @@ namespace OpenRCT2::Ui::Windows
         makeWidget(ButtonPos(1, 2), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary), // cancel
         makeWidget(ButtonPos(2, 2), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary), // r-click
         makeWidget(ButtonPos(0, 3), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary), // pause
-        makeWidget(ButtonPos(1, 3), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary)); // speed
+        makeWidget(ButtonPos(1, 3), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary), // speed
+        makeWidget(ButtonPos(2, 3), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary), // close all
+        makeWidget(ButtonPos(0, 4), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary)); // ride flag
 
     static void RunShortcut(std::string_view id)
     {
@@ -84,11 +98,96 @@ namespace OpenRCT2::Ui::Windows
             shortcut->action();
     }
 
+    // Last ride the player opened, focused, or was constructing. Kept after those windows close.
+    static RideId _touchToolbarRideId = RideId::GetNull();
+
+    static Ride* TouchToolbarCurrentRide()
+    {
+        auto* windowMgr = GetWindowManager();
+        if (auto* construction = windowMgr->FindByClass(WindowClass::rideConstruction);
+            construction != nullptr && !construction->flags.has(WindowFlag::dead))
+        {
+            _touchToolbarRideId = construction->rideId;
+        }
+        else
+        {
+            for (auto it = gWindowList.rbegin(); it != gWindowList.rend(); ++it)
+            {
+                auto& w = *it;
+                if (w->flags.has(WindowFlag::dead))
+                    continue;
+                if (w->classification == WindowClass::ride)
+                {
+                    _touchToolbarRideId = w->rideId;
+                    break;
+                }
+            }
+        }
+
+        auto* ride = GetRide(_touchToolbarRideId);
+        if (ride == nullptr)
+            _touchToolbarRideId = RideId::GetNull();
+        return ride;
+    }
+
+    static RideStatus TouchToolbarNextRideStatus(const Ride& ride)
+    {
+        switch (ride.status)
+        {
+            default:
+            case RideStatus::closed:
+                if (ride.flags.hasAny(RideFlag::crashed, RideFlag::hasStalledVehicle))
+                    return RideStatus::closed;
+                if (ride.supportsStatus(RideStatus::testing) && !ride.flags.has(RideFlag::tested))
+                    return RideStatus::testing;
+                return RideStatus::open;
+            case RideStatus::simulating:
+                return RideStatus::testing;
+            case RideStatus::testing:
+                return ride.flags.has(RideFlag::tested) ? RideStatus::open : RideStatus::closed;
+            case RideStatus::open:
+                return RideStatus::closed;
+        }
+    }
+
+    static ImageIndex TouchToolbarFlagSprite(RideStatus status)
+    {
+        switch (status)
+        {
+            case RideStatus::open:
+                return SPR_OPEN;
+            case RideStatus::testing:
+                return SPR_TESTING;
+            case RideStatus::simulating:
+                return SPR_G2_SIMULATE;
+            case RideStatus::closed:
+            default:
+                return SPR_CLOSED;
+        }
+    }
+
+    static const char* TouchToolbarFlagLabel(RideStatus status)
+    {
+        switch (status)
+        {
+            case RideStatus::open:
+                return "Open";
+            case RideStatus::testing:
+                return "Test";
+            case RideStatus::simulating:
+                return "Sim";
+            case RideStatus::closed:
+            default:
+                return "Closed";
+        }
+    }
+
     class TouchToolbarWindow final : public Window
     {
         void onOpen() override
         {
             setWidgets(_touchToolbarWidgets);
+            widgets[WIDX_CAPTION].setString("Toolbar");
             for (uint8_t i = 0; i < 4; i++)
                 colours[i] = ThemeGetColour(WindowClass::topToolbar, i);
             initScrollWidgets();
@@ -145,8 +244,68 @@ namespace OpenRCT2::Ui::Windows
                         RunShortcut(ShortcutId::kInterfaceIncreaseSpeed);
                     }
                     break;
+                case WIDX_CLOSE_ALL:
+                    RunShortcut(ShortcutId::kInterfaceCloseAll);
+                    break;
             }
             invalidate();
+        }
+
+        void onMouseDown(WidgetIndex widgetIndex) override
+        {
+            if (widgetIndex != WIDX_RIDE_FLAG)
+                return;
+
+            auto* ride = TouchToolbarCurrentRide();
+            if (ride == nullptr)
+                return;
+
+            int32_t numItems = 0;
+            int32_t checkedIndex = -1;
+            int32_t defaultIndex = -1;
+            const auto current = ride->status;
+            const auto next = TouchToolbarNextRideStatus(*ride);
+            const RideStatus statuses[] = { RideStatus::closed, RideStatus::testing, RideStatus::open };
+            const StringId labels[] = { STR_CLOSE_RIDE, STR_TEST_RIDE, STR_OPEN_RIDE };
+            for (size_t i = 0; i < std::size(statuses); i++)
+            {
+                if (!ride->supportsStatus(statuses[i]))
+                    continue;
+                gDropdown.items[numItems] = Dropdown::MenuLabel(labels[i]);
+                gDropdown.items[numItems].value = EnumValue(statuses[i]);
+                if (current == statuses[i])
+                    checkedIndex = numItems;
+                if (next == statuses[i])
+                    defaultIndex = numItems;
+                numItems++;
+            }
+            if (numItems == 0)
+                return;
+
+            const auto& widget = widgets[widgetIndex];
+            WindowDropdownShowText(
+                { windowPos.x + widget.left, windowPos.y + widget.top }, widget.height(), colours[1],
+                { Dropdown::Flag::autoClose }, static_cast<size_t>(numItems));
+            if (checkedIndex != -1)
+                gDropdown.items[checkedIndex].setChecked(true);
+            gDropdown.defaultIndex = defaultIndex;
+        }
+
+        void onDropdown(WidgetIndex widgetIndex, int32_t dropdownIndex) override
+        {
+            if (widgetIndex != WIDX_RIDE_FLAG)
+                return;
+            auto* ride = TouchToolbarCurrentRide();
+            if (ride == nullptr)
+                return;
+            if (dropdownIndex < 0)
+                dropdownIndex = gDropdown.highlightedIndex;
+            if (dropdownIndex < 0 || dropdownIndex >= static_cast<int32_t>(std::size(gDropdown.items)))
+                return;
+
+            const auto status = static_cast<RideStatus>(gDropdown.items[dropdownIndex].value);
+            auto gameAction = GameActions::RideSetStatusAction(ride->id, status);
+            GameActions::Execute(&gameAction, getGameState());
         }
 
         void onMoved(const ScreenCoordsXY&) override
@@ -163,6 +322,7 @@ namespace OpenRCT2::Ui::Windows
             const bool ghostParked = InputTouchGhostParkedPos().has_value();
             setWidgetDisabled(WIDX_CONFIRM, !ghostParked);
             setWidgetDisabled(WIDX_DISCARD, !ghostParked);
+            setWidgetDisabled(WIDX_RIDE_FLAG, TouchToolbarCurrentRide() == nullptr);
         }
 
         void DrawIcon(Drawing::RenderTarget& rt, WidgetIndex idx, ImageIndex sprite, const char* label)
@@ -180,7 +340,10 @@ namespace OpenRCT2::Ui::Windows
                     GfxDrawSprite(rt, ImageId(sprite), spritePos);
                 }
             }
-            TextPaint paint{ ColourWithFlags{ Drawing::Colour::white }.withFlag(ColourFlag::withOutline, true) };
+            // Keep the label visible even when the button is disabled (greyed, not missing).
+            const bool disabled = widgetIsDisabled(*this, idx);
+            auto textColour = disabled ? Drawing::Colour::black : Drawing::Colour::white;
+            TextPaint paint{ ColourWithFlags{ textColour }.withFlag(ColourFlag::withOutline, true) };
             paint.alignment = TextAlignment::centre;
             paint.fontStyle = sprite != kImageIndexUndefined ? FontStyle::small : FontStyle::medium;
             const int32_t textY = sprite != kImageIndexUndefined ? topLeft.y + widget.height() - 12
@@ -205,6 +368,11 @@ namespace OpenRCT2::Ui::Windows
             const int32_t speed = gGameSpeed == 8 ? 5 : gGameSpeed;
             snprintf(speedLabel, sizeof(speedLabel), "Speed %d", speed);
             DrawIcon(rt, WIDX_SPEED, SPR_G2_FASTFORWARD, speedLabel);
+            DrawIcon(rt, WIDX_CLOSE_ALL, kImageIndexUndefined, "Close all");
+            if (auto* ride = TouchToolbarCurrentRide(); ride != nullptr)
+                DrawIcon(rt, WIDX_RIDE_FLAG, TouchToolbarFlagSprite(ride->status), TouchToolbarFlagLabel(ride->status));
+            else
+                DrawIcon(rt, WIDX_RIDE_FLAG, SPR_CLOSED, "No ride");
         }
     };
 
