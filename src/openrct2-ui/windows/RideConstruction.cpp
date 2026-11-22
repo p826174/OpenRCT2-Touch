@@ -2869,10 +2869,10 @@ namespace OpenRCT2::Ui::Windows
                 return ContextOpenWindowView(WindowView::mazeConstruction);
             case RideConstructionWindowContext::standard:
                 return windowMgr->Create<RideConstructionWindow>(
-                    WindowClass::rideConstruction, ScreenCoordsXY(0, 29), kWindowSize, WindowFlag::noAutoClose);
+                    WindowClass::rideConstruction, ScreenCoordsXY(0, TopToolbarHeight() + 2), kWindowSize, WindowFlag::noAutoClose);
         }
         return windowMgr->Create<RideConstructionWindow>(
-            WindowClass::rideConstruction, ScreenCoordsXY(0, 29), kWindowSize, WindowFlag::noAutoClose);
+            WindowClass::rideConstruction, ScreenCoordsXY(0, TopToolbarHeight() + 2), kWindowSize, WindowFlag::noAutoClose);
     }
 
     static void CloseConstructWindowOnCompletion(const Ride& ride)

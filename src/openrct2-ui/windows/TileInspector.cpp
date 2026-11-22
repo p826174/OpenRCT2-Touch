@@ -2436,7 +2436,7 @@ namespace OpenRCT2::Ui::Windows
         WindowBase* window = windowMgr->BringToFrontByClass(WindowClass::tileInspector);
         if (window == nullptr)
             window = windowMgr->Create<TileInspector>(
-                WindowClass::tileInspector, ScreenCoordsXY(0, 29), kWindowSize, WindowFlag::resizable);
+                WindowClass::tileInspector, ScreenCoordsXY(0, TopToolbarHeight() + 2), kWindowSize, WindowFlag::resizable);
         return window;
     }
 

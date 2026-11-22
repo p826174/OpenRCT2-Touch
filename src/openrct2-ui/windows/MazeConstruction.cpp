@@ -455,7 +455,7 @@ namespace OpenRCT2::Ui::Windows
     {
         auto* windowMgr = GetWindowManager();
         return windowMgr->FocusOrCreate<MazeConstructionWindow>(
-            WindowClass::rideConstruction, ScreenCoordsXY(0, 29), kWindowSize, WindowFlag::noAutoClose);
+            WindowClass::rideConstruction, ScreenCoordsXY(0, TopToolbarHeight() + 2), kWindowSize, WindowFlag::noAutoClose);
     }
 
     void WindowMazeConstructionUpdatePressedWidgets()

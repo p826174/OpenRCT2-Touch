@@ -233,7 +233,7 @@ namespace OpenRCT2::Ui::Windows
         auto* windowMgr = GetWindowManager();
         auto* window = windowMgr->BringToFrontByClass(WindowClass::transparency);
         if (window == nullptr)
-            window = windowMgr->Create<TransparencyWindow>(WindowClass::transparency, ScreenCoordsXY(32, 32), kWindowSize);
+            window = windowMgr->Create<TransparencyWindow>(WindowClass::transparency, ScreenCoordsXY(32, TopToolbarHeight() + 5), kWindowSize);
 
         return window;
     }

@@ -1337,7 +1337,7 @@ static StringId window_cheats_page_titles[] = {
         auto* window = windowMgr->BringToFrontByClass(WindowClass::cheats);
         if (window == nullptr)
         {
-            window = windowMgr->Create<CheatsWindow>(WindowClass::cheats, ScreenCoordsXY(32, 32), kWindowSize);
+            window = windowMgr->Create<CheatsWindow>(WindowClass::cheats, ScreenCoordsXY(32, TopToolbarHeight() + 5), kWindowSize);
         }
         return window;
     }

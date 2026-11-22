@@ -32,6 +32,7 @@
 #include <openrct2/core/Numerics.hpp>
 #include <openrct2/core/String.hpp>
 #include <openrct2/drawing/Drawing.h>
+#include <openrct2/drawing/PaletteIndex.h>
 #include <openrct2/drawing/RenderTarget.h>
 #include <openrct2/drawing/Text.h>
 #include <openrct2/interface/ColourWithFlags.h>
@@ -1413,7 +1414,123 @@ namespace OpenRCT2::Ui::Windows
             _buttonWidth = screenWidth / count;
         }
 
-        // Draw all toolbar sprites at 2x into a magnifying render target, centred in each button.
+        // Render each visible 30x28 button at 1x into a scratch buffer and scale to fill its touch rect.
+        void DrawToolbarScaled(Drawing::RenderTarget& rt, const GameState_t& gameState, int32_t& imgId)
+        {
+            std::vector<WidgetIndex> visibleOrder;
+            visibleOrder.reserve(kWidgetOrderCombined.size());
+            for (auto idx : kWidgetOrderCombined)
+            {
+                if (idx != WIDX_SEPARATOR && widgets[idx].isVisible())
+                    visibleOrder.push_back(static_cast<WidgetIndex>(idx));
+            }
+            if (visibleOrder.empty())
+                return;
+
+            constexpr int32_t kDefaultButtonHeight = kTopToolbarHeight + 1;
+            constexpr int32_t kSlotW = 32;
+            constexpr int32_t kSlotH = 32;
+            constexpr int32_t kSlotPadX = 1;
+            constexpr int32_t kSlotPadY = 2;
+
+            const int32_t srcStride = static_cast<int32_t>(visibleOrder.size()) * kSlotW;
+            std::vector<Drawing::PaletteIndex> scratch(
+                static_cast<size_t>(srcStride) * kSlotH, Drawing::PaletteIndex::transparent);
+
+            struct SavedWidget
+            {
+                int16_t left, right, top, bottom;
+            };
+            std::vector<SavedWidget> saved(widgets.size());
+            for (WidgetIndex i = 0; i < widgets.size(); i++)
+            {
+                const auto& w = widgets[i];
+                saved[i] = { w.left, w.right, w.top, w.bottom };
+            }
+            const auto savedPos = windowPos;
+
+            for (size_t k = 0; k < visibleOrder.size(); k++)
+            {
+                auto& w = widgets[visibleOrder[k]];
+                w.left = static_cast<int16_t>(k * kSlotW + kSlotPadX);
+                w.right = static_cast<int16_t>(w.left + kDefaultButtonWidth - 1);
+                w.top = kSlotPadY;
+                w.bottom = static_cast<int16_t>(kSlotPadY + kTopToolbarHeight);
+            }
+            windowPos = { 0, 0 };
+
+            Drawing::RenderTarget srcRt{};
+            srcRt.bits = scratch.data();
+            srcRt.x = 0;
+            srcRt.y = 0;
+            srcRt.width = srcStride;
+            srcRt.height = kSlotH;
+            srcRt.pitch = 0;
+            srcRt.zoom_level = ZoomLevel{ 0 };
+            srcRt.DrawingEngine = rt.DrawingEngine;
+
+            OnDrawToolbar(srcRt, gameState, imgId);
+
+            windowPos = savedPos;
+            for (WidgetIndex i = 0; i < widgets.size(); i++)
+            {
+                auto& w = widgets[i];
+                w.left = saved[i].left;
+                w.right = saved[i].right;
+                w.top = saved[i].top;
+                w.bottom = saved[i].bottom;
+            }
+
+            const int32_t rtRight = rt.x + rt.width - 1;
+            const int32_t rtBottom = rt.y + rt.height - 1;
+            const int32_t dstLineStride = rt.LineStride();
+            std::vector<int32_t> srcXMap;
+
+            for (size_t k = 0; k < visibleOrder.size(); k++)
+            {
+                const auto& w = widgets[visibleOrder[k]];
+                const int32_t dstLeft = windowPos.x + w.left;
+                const int32_t dstRight = windowPos.x + w.right;
+                const int32_t dstTop = windowPos.y + w.top;
+                const int32_t dstBottom = windowPos.y + w.bottom;
+                const int32_t dstW = dstRight - dstLeft + 1;
+                const int32_t dstH = dstBottom - dstTop + 1;
+                if (dstW <= 0 || dstH <= 0)
+                    continue;
+
+                const int32_t clipLeft = std::max(dstLeft, rt.x);
+                const int32_t clipRight = std::min(dstRight, rtRight);
+                const int32_t clipTop = std::max(dstTop, rt.y);
+                const int32_t clipBottom = std::min(dstBottom, rtBottom);
+                if (clipLeft > clipRight || clipTop > clipBottom)
+                    continue;
+
+                const int32_t clipW = clipRight - clipLeft + 1;
+                srcXMap.resize(static_cast<size_t>(clipW));
+                const int32_t slotOriginX = static_cast<int32_t>(k) * kSlotW + kSlotPadX;
+                for (int32_t i = 0; i < clipW; i++)
+                {
+                    const int32_t lx = (clipLeft + i) - dstLeft;
+                    srcXMap[i] = slotOriginX + (lx * kDefaultButtonWidth) / dstW;
+                }
+
+                for (int32_t y = clipTop; y <= clipBottom; y++)
+                {
+                    const int32_t ly = y - dstTop;
+                    const int32_t srcY = kSlotPadY + (ly * kDefaultButtonHeight) / dstH;
+                    const Drawing::PaletteIndex* srcRow = &scratch[static_cast<size_t>(srcY) * srcStride];
+                    Drawing::PaletteIndex* dstRow = rt.bits + static_cast<ptrdiff_t>(y - rt.y) * dstLineStride + (clipLeft - rt.x);
+                    for (int32_t i = 0; i < clipW; i++)
+                    {
+                        const auto px = srcRow[srcXMap[i]];
+                        if (px != Drawing::PaletteIndex::transparent)
+                            dstRow[i] = px;
+                    }
+                }
+            }
+        }
+
+        // OpenGL / non-software fallback: draw all toolbar sprites at 2x into a magnifying render target.
         void DrawToolbarMagnified(Drawing::RenderTarget& rt, const GameState_t& gameState, int32_t& imgId)
         {
             struct SavedWidget
@@ -1456,12 +1573,20 @@ namespace OpenRCT2::Ui::Windows
             const auto& gameState = getGameState();
             int32_t imgId;
 
-            // Draw button sprites centred inside widened touch buttons, then restore hit areas.
+            // Draw button sprites scaled to fill touch buttons, or centred inside widened buttons.
             const bool touchLarge = TopToolbarIsTouchLarge();
-            if (touchLarge && _buttonWidth >= 2 * kDefaultButtonWidth - 2)
+            if (touchLarge)
             {
-                DrawToolbarMagnified(rt, gameState, imgId);
-                return;
+                if (rt.bits != nullptr && rt.zoom_level == ZoomLevel{ 0 })
+                {
+                    DrawToolbarScaled(rt, gameState, imgId);
+                    return;
+                }
+                if (_buttonWidth >= 42)
+                {
+                    DrawToolbarMagnified(rt, gameState, imgId);
+                    return;
+                }
             }
             const int32_t iconShift = std::max(0, (_buttonWidth - kDefaultButtonWidth) / 2);
             const int32_t iconShiftY = touchLarge ? std::max(0, (height - (kTopToolbarHeight + 1)) / 2) : 0;

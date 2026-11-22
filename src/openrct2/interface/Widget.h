@@ -226,8 +226,8 @@ namespace OpenRCT2
 
     constexpr uint16_t kTextInputSize = 1024;
     constexpr uint16_t kTopToolbarHeight = 27;
-    // Touch layout: a double-height top toolbar (enlarged UI + touch_big_top_toolbar).
-    constexpr uint16_t kTopToolbarHeightTouch = 2 * kTopToolbarHeight + 1;
+    // Touch layout: ~2.5x height top toolbar (enlarged UI + touch_big_top_toolbar).
+    constexpr uint16_t kTopToolbarHeightTouch = 67;
     bool TopToolbarIsTouchLarge();
     // Current top toolbar height; use this instead of kTopToolbarHeight for layout below the bar.
     uint16_t TopToolbarHeight();
