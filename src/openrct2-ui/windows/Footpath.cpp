@@ -150,10 +150,87 @@ namespace OpenRCT2::Ui::Windows
 
     static ProvisionalFootpath _provisionalFootpath;
 
-    // Touch draw-a-line path stroke (tile starts, in drawing order, no duplicates).
+    // Touch line-drag path stroke (tile starts, in drawing order, no duplicates).
+    // Origin is the tile under the first press; firstAxis is locked the first time the
+    // finger leaves that tile so an L-shaped corner does not flip mid-drag.
+    enum class TouchStrokeAxis : uint8_t
+    {
+        unset = 0,
+        x = 1,
+        y = 2,
+    };
+
     static std::vector<CoordsXY> _touchStroke;
     static CoordsXY _touchStrokeLast;
+    static CoordsXY _touchStrokeOrigin;
+    static TouchStrokeAxis _touchStrokeFirstAxis = TouchStrokeAxis::unset;
     static uint32_t _touchStrokeSerialSeen = 0xFFFFFFFF;
+
+    // Walk along one axis from `from` toward `to` (the other coordinate of `from` is kept).
+    static void TouchStrokeAppendAxis(CoordsXY from, const CoordsXY& to, bool alongX)
+    {
+        const int32_t fromC = alongX ? from.x : from.y;
+        const int32_t toC = alongX ? to.x : to.y;
+        if (fromC == toC)
+            return;
+
+        const int32_t step = toC > fromC ? kCoordsXYStep : -kCoordsXYStep;
+        const int32_t tiles = std::abs(toC - fromC) / kCoordsXYStep;
+        for (int32_t i = 1; i <= tiles; i++)
+        {
+            if (alongX)
+                from.x += step;
+            else
+                from.y += step;
+            _touchStroke.push_back(from);
+        }
+    }
+
+    // Rebuild the ghost as a straight line from the origin to the finger, or an L if the
+    // off-axis offset is at least 2 tiles. The first axis the finger moved along is locked
+    // so the corner stays put while dragging.
+    static void TouchStrokeRebuildFromOrigin(const CoordsXY& dest)
+    {
+        const int32_t tilesX = std::abs(dest.x - _touchStrokeOrigin.x) / kCoordsXYStep;
+        const int32_t tilesY = std::abs(dest.y - _touchStrokeOrigin.y) / kCoordsXYStep;
+
+        if (_touchStrokeFirstAxis == TouchStrokeAxis::unset && (tilesX > 0 || tilesY > 0))
+        {
+            _touchStrokeFirstAxis = (tilesX >= tilesY) ? TouchStrokeAxis::x : TouchStrokeAxis::y;
+        }
+
+        constexpr int32_t kCornerMinTiles = 2;
+        const bool makeCorner = tilesX >= kCornerMinTiles && tilesY >= kCornerMinTiles;
+
+        _touchStroke.clear();
+        _touchStroke.push_back(_touchStrokeOrigin);
+
+        if (makeCorner)
+        {
+            if (_touchStrokeFirstAxis == TouchStrokeAxis::x)
+            {
+                TouchStrokeAppendAxis(_touchStrokeOrigin, dest, true);
+                TouchStrokeAppendAxis({ dest.x, _touchStrokeOrigin.y }, dest, false);
+            }
+            else
+            {
+                TouchStrokeAppendAxis(_touchStrokeOrigin, dest, false);
+                TouchStrokeAppendAxis({ _touchStrokeOrigin.x, dest.y }, dest, true);
+            }
+        }
+        else if (tilesX >= tilesY && tilesX > 0)
+        {
+            // Straight line along the major axis; ignore a 1-tile off-axis drift.
+            TouchStrokeAppendAxis(_touchStrokeOrigin, dest, true);
+        }
+        else if (tilesY > 0)
+        {
+            TouchStrokeAppendAxis(_touchStrokeOrigin, dest, false);
+        }
+
+        _touchStrokeLast = _touchStroke.back();
+    }
+
     static CoordsXYZ _footpathConstructFromPosition;
     static SlopePitch _footpathConstructSlope;
 
@@ -489,6 +566,7 @@ namespace OpenRCT2::Ui::Windows
         void TouchStrokeClear()
         {
             _touchStroke.clear();
+            _touchStrokeFirstAxis = TouchStrokeAxis::unset;
             FootpathUpdateProvisional();
             gMapSelectFlags.unset(MapSelectFlag::enable);
             if (_windowFootpathCost != kMoney64Undefined)
@@ -498,7 +576,7 @@ namespace OpenRCT2::Ui::Windows
             }
         }
 
-        // Touch: collect the tiles under the finger into one continuous (4-connected) stroke shown as ghosts.
+        // Touch: ghost a straight line (or a single 90° corner) from the press tile to the finger.
         void TouchStrokeUpdate(const ScreenCoordsXY& screenCoords)
         {
             const bool dragging = InputTouchGhostIsDragging();
@@ -515,6 +593,7 @@ namespace OpenRCT2::Ui::Windows
             {
                 _touchStrokeSerialSeen = serial;
                 _touchStroke.clear();
+                _touchStrokeFirstAxis = TouchStrokeAxis::unset;
                 changed = true;
             }
 
@@ -525,29 +604,13 @@ namespace OpenRCT2::Ui::Windows
                     const auto tile = mapPos->toTileStart();
                     if (_touchStroke.empty())
                     {
-                        _touchStroke.push_back(tile);
-                        _touchStrokeLast = tile;
-                        changed = true;
+                        _touchStrokeOrigin = tile;
                     }
-                    else if (tile != _touchStrokeLast)
+                    const auto previous = _touchStroke;
+                    TouchStrokeRebuildFromOrigin(tile);
+                    if (_touchStroke != previous)
                     {
-                        // Fill the gap with straight 4-connected steps (no diagonals).
-                        auto cur = _touchStrokeLast;
-                        while (cur != tile)
-                        {
-                            const int32_t dx = tile.x - cur.x;
-                            const int32_t dy = tile.y - cur.y;
-                            if (std::abs(dx) >= std::abs(dy))
-                                cur.x += dx > 0 ? kCoordsXYStep : -kCoordsXYStep;
-                            else
-                                cur.y += dy > 0 ? kCoordsXYStep : -kCoordsXYStep;
-                            if (std::find(_touchStroke.begin(), _touchStroke.end(), cur) == _touchStroke.end())
-                            {
-                                _touchStroke.push_back(cur);
-                                changed = true;
-                            }
-                        }
-                        _touchStrokeLast = tile;
+                        changed = true;
                     }
                 }
             }
