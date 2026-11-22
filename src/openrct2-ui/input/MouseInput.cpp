@@ -31,6 +31,7 @@
 #include <openrct2/interface/WindowTypes.h>
 #include <openrct2/ui/WindowManager.h>
 #include <openrct2/world/Map.h>
+#include <openrct2/world/Scenery.h>
 #include <optional>
 
 namespace OpenRCT2
@@ -98,6 +99,10 @@ namespace OpenRCT2
     static bool _touchPanActive = false;
     static bool _touchPanSuppressed = false;
     bool gTouchInputUsed = false;
+    // Touch ghost placement: with a single-placement tool, the finger shows the ghost and the
+    // object is only placed when the finger lifts over the same viewport.
+    static bool _touchGhostPending = false;
+    static bool TouchGhostPlaceEligible();
     bool gTouchRightClickMode = false;
     static void InputScrollBegin(WindowBase& w, WidgetIndex widgetIndex, const ScreenCoordsXY& screenCoords);
     static void InputScrollContinue(WindowBase& w, WidgetIndex widgetIndex, const ScreenCoordsXY& screenCoords);
@@ -296,6 +301,7 @@ namespace OpenRCT2
         w = windowMgr->FindFromPoint(screenCoords);
         widgetIndex = w == nullptr ? kWidgetIndexNull : windowMgr->FindWidgetFromPoint(*w, screenCoords);
         widget = widgetIndex == kWidgetIndexNull ? nullptr : &w->widgets[widgetIndex];
+        WindowBase* const windowAtPoint = w;
 
         switch (_inputState)
         {
@@ -437,6 +443,24 @@ namespace OpenRCT2
                         break;
                     case MouseState::leftRelease:
                         _inputState = InputState::reset;
+                        if (_touchGhostPending)
+                        {
+                            _touchGhostPending = false;
+                            const bool overSameViewport = windowAtPoint == w && widget != nullptr
+                                && widget->type == WidgetType::viewport;
+                            auto* toolWindow = windowMgr->FindByNumber(
+                                gCurrentToolWidget.windowClassification, gCurrentToolWidget.windowNumber);
+                            if (overSameViewport && toolWindow != nullptr && gInputFlags.has(InputFlag::toolActive))
+                            {
+                                gInputFlags.set(InputFlag::leftMousePressed);
+                                toolWindow->onToolDown(gCurrentToolWidget.widgetIndex, screenCoords);
+                                toolWindow = windowMgr->FindByNumber(
+                                    gCurrentToolWidget.windowClassification, gCurrentToolWidget.windowNumber);
+                                if (toolWindow != nullptr && gInputFlags.has(InputFlag::toolActive))
+                                    toolWindow->onToolUp(gCurrentToolWidget.widgetIndex, screenCoords);
+                            }
+                            break;
+                        }
                         if (_dragWidget.windowNumber == w->number)
                         {
                             if (gInputFlags.has(InputFlag::toolActive))
@@ -564,6 +588,30 @@ namespace OpenRCT2
 #pragma endregion
 
 #pragma region Viewport dragging
+
+    static bool TouchGhostPlaceEligible()
+    {
+        const CursorState* cursorState = ContextGetCursorState();
+        if (!cursorState->touch || !Config::Get().general.touchGhostPlace || !gInputFlags.has(InputFlag::toolActive))
+            return false;
+        switch (gCurrentToolWidget.windowClassification)
+        {
+            case WindowClass::rideConstruction:
+            case WindowClass::trackDesignPlace:
+            case WindowClass::editorParkEntrance:
+                return true;
+            case WindowClass::scenery:
+            {
+                // Paint, eyedropper, scatter and walls (drag a line) keep the stock behaviour.
+                if (gCurrentToolId == Tool::paintDown || gWindowSceneryEyedropperEnabled || gWindowSceneryScatterEnabled)
+                    return false;
+                const auto selection = WindowSceneryGetTabSelection();
+                return !selection.IsUndefined() && selection.SceneryType != SCENERY_TYPE_WALL;
+            }
+            default:
+                return false;
+        }
+    }
 
     static bool TouchDragPanEligible(const WindowBase& w)
     {
@@ -706,6 +754,7 @@ namespace OpenRCT2
             _ticksSinceDragStart = std::nullopt;
         }
         _touchPanSuppressed = true;
+        _touchGhostPending = false;
         gInputDragLast = cursorState->position;
         _touchDownCoords = cursorState->position;
         ClearMouseInputQueue();
@@ -739,6 +788,7 @@ namespace OpenRCT2
         }
         _touchPanActive = false;
         _touchPanSuppressed = false;
+        _touchGhostPending = false;
         gInputDragLast = cursorState->position;
         _touchDownCoords = cursorState->position;
     }
@@ -1205,8 +1255,17 @@ namespace OpenRCT2
                     w = windowMgr->FindByNumber(gCurrentToolWidget.windowClassification, gCurrentToolWidget.windowNumber);
                     if (w != nullptr)
                     {
-                        gInputFlags.set(InputFlag::leftMousePressed);
-                        w->onToolDown(gCurrentToolWidget.widgetIndex, screenCoords);
+                        if (TouchGhostPlaceEligible())
+                        {
+                            // Show the ghost at the finger; placement happens on lift.
+                            _touchGhostPending = true;
+                            w->onToolUpdate(gCurrentToolWidget.widgetIndex, screenCoords);
+                        }
+                        else
+                        {
+                            gInputFlags.set(InputFlag::leftMousePressed);
+                            w->onToolDown(gCurrentToolWidget.widgetIndex, screenCoords);
+                        }
                     }
                 }
                 break;

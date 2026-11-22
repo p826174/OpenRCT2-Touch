@@ -93,6 +93,7 @@ namespace OpenRCT2::Config
         int32_t touchToolbarX;
         int32_t touchToolbarY;
         bool touchLongPressRightClick;
+        bool touchGhostPlace;
         bool zoomToCursor;
 
         // Gamepad

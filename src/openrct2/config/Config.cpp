@@ -231,6 +231,7 @@ namespace OpenRCT2::Config
             model->touchToolbarX = reader->GetInt32("touch_toolbar_x", -1);
             model->touchToolbarY = reader->GetInt32("touch_toolbar_y", -1);
             model->touchLongPressRightClick = reader->GetBoolean("touch_long_press_right_click", true);
+            model->touchGhostPlace = reader->GetBoolean("touch_ghost_place", true);
             model->loadSaveSort = reader->GetEnum<FileBrowserSort>(
                 "load_save_sort", FileBrowserSort::nameAscending, Enum_FileBrowserSort);
             model->minimizeFullscreenFocusLoss = reader->GetBoolean("minimize_fullscreen_focus_loss", true);
@@ -343,6 +344,7 @@ namespace OpenRCT2::Config
         writer->WriteInt32("touch_toolbar_x", model->touchToolbarX);
         writer->WriteInt32("touch_toolbar_y", model->touchToolbarY);
         writer->WriteBoolean("touch_long_press_right_click", model->touchLongPressRightClick);
+        writer->WriteBoolean("touch_ghost_place", model->touchGhostPlace);
         writer->WriteEnum<FileBrowserSort>("load_save_sort", model->loadSaveSort, Enum_FileBrowserSort);
         writer->WriteBoolean("minimize_fullscreen_focus_loss", model->minimizeFullscreenFocusLoss);
         writer->WriteBoolean("disable_screensaver", model->disableScreensaver);
