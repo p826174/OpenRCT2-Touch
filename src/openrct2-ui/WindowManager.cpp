@@ -973,7 +973,7 @@ public:
             return;
         if (TouchWindowIsChrome(w.classification))
             return;
-        if (!w.canResize())
+        if (!w.canBeResized())
             return;
 
         const int32_t screenW = ContextGetWidth();
@@ -1012,23 +1012,23 @@ public:
         if (w.maxWidth > w.minWidth)
             newMaxW = std::max(newW, std::min(scaleVal(w.maxWidth), availW));
         else
-            newMaxW = std::max(w.maxWidth, newW);
+            newMaxW = std::max(newMaxW, newW);
         if (w.maxHeight > w.minHeight)
             newMaxH = std::max(newH, std::min(scaleVal(w.maxHeight), availH));
         else
-            newMaxH = std::max(w.maxHeight, newH);
+            newMaxH = std::max(newMaxH, newH);
 
         newMinW = std::min(newMinW, newMaxW);
         newMinH = std::min(newMinH, newMaxH);
         newW = std::clamp(newW, newMinW, newMaxW);
         newH = std::clamp(newH, newMinH, newMaxH);
 
-        w.minWidth = newMinW;
-        w.minHeight = newMinH;
-        w.maxWidth = newMaxW;
-        w.maxHeight = newMaxH;
-        w.width = newW;
-        w.height = newH;
+        w.minWidth = static_cast<int16_t>(newMinW);
+        w.minHeight = static_cast<int16_t>(newMinH);
+        w.maxWidth = static_cast<int16_t>(newMaxW);
+        w.maxHeight = static_cast<int16_t>(newMaxH);
+        w.width = static_cast<int16_t>(newW);
+        w.height = static_cast<int16_t>(newH);
         w.resizeFrame();
         w.onResize();
 
