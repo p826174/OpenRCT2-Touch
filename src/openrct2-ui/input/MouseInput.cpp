@@ -124,6 +124,7 @@ namespace OpenRCT2
     static void InputScrollBegin(WindowBase& w, WidgetIndex widgetIndex, const ScreenCoordsXY& screenCoords);
     static void InputScrollContinue(WindowBase& w, WidgetIndex widgetIndex, const ScreenCoordsXY& screenCoords);
     static void InputScrollEnd();
+    static ScreenCoordsXY _scrollLastContentCoords;
     static void InputScrollPartUpdateHThumb(WindowBase& w, WidgetIndex widgetIndex, int32_t x, int32_t scroll_id);
     static void InputScrollPartUpdateHLeft(WindowBase& w, WidgetIndex widgetIndex, int32_t scroll_id);
     static void InputScrollPartUpdateHRight(WindowBase& w, WidgetIndex widgetIndex, int32_t scroll_id);
@@ -1007,6 +1008,7 @@ namespace OpenRCT2
 
         _currentScrollArea = scroll_area;
         _currentScrollIndex = scroll_id;
+        _scrollLastContentCoords = scrollCoords;
         w.onScrollSelect(scroll_id, scroll_area);
         if (scroll_area == SCROLL_PART_VIEW)
         {
@@ -1093,8 +1095,32 @@ namespace OpenRCT2
             return;
         }
 
+        if (scroll_part == SCROLL_PART_VIEW)
+            _scrollLastContentCoords = newScreenCoords;
+
         if (scroll_part != _currentScrollArea)
         {
+            // Touch on the scenario list: a vertical drag past the list still scrolls.
+            if (_currentScrollArea == SCROLL_PART_VIEW && ContextGetCursorState()->touch
+                && w.classification == WindowClass::scenarioSelect)
+            {
+                auto& scroll = w.scrolls[scroll_id];
+                int32_t viewHeight = widget.height() - 2;
+                if (scroll.flags.has(ScrollFlag::hScrollbarVisible))
+                    viewHeight -= kScrollBarWidth + 1;
+                const int32_t maxOffset = std::max(0, scroll.contentHeight - viewHeight);
+                const int32_t listTop = w.windowPos.y + widget.top;
+                const int32_t listBottom = w.windowPos.y + widget.bottom;
+                if (screenCoords.y < listTop)
+                    scroll.contentOffsetY = std::max(0, scroll.contentOffsetY - 12);
+                else if (screenCoords.y > listBottom)
+                    scroll.contentOffsetY = std::min(maxOffset, scroll.contentOffsetY + 12);
+                widgetScrollUpdateThumbs(w, widgetIndex);
+                auto* windowMgr = GetWindowManager();
+                windowMgr->InvalidateByNumber(w.classification, w.number);
+                w.onScrollMouseDrag(scroll_id, _scrollLastContentCoords);
+                return;
+            }
             InvalidateScroll();
             return;
         }
@@ -1121,6 +1147,10 @@ namespace OpenRCT2
 
     static void InputScrollEnd()
     {
+        auto* windowMgr = GetWindowManager();
+        auto* w = windowMgr->FindByNumber(gPressedWidget.windowClassification, gPressedWidget.windowNumber);
+        if (w != nullptr && _currentScrollArea == SCROLL_PART_VIEW)
+            w->onScrollMouseUp(_currentScrollIndex, _scrollLastContentCoords);
         _inputState = InputState::reset;
         InvalidateScroll();
     }
@@ -1616,6 +1646,17 @@ namespace OpenRCT2
             else if (InputGetState() != InputState::viewportRight)
             {
                 auto toolCoords = screenCoords;
+                const CursorState* cursorState = ContextGetCursorState();
+                const bool touchFingerUp = cursorState != nullptr && cursorState->touch
+                    && (cursorState->left & CURSOR_DOWN) == 0;
+                // After tapping X (or lifting off the map), the cursor stays where the
+                // finger was. Don't leave a hover ghost there, and don't treat that
+                // leftover position as a new placement.
+                if (touchFingerUp && _touchGhostState != TouchGhostState::parked
+                    && _touchGhostState != TouchGhostState::dragging)
+                {
+                    toolCoords = { -32768, -32768 };
+                }
                 if (_touchGhostState == TouchGhostState::parked)
                 {
                     if (auto parkedPos = TouchGhostParkedScreenPos(); parkedPos.has_value())

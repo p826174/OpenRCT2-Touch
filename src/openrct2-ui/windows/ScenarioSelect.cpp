@@ -14,6 +14,7 @@
 #include <openrct2-ui/interface/Window.h>
 #include <openrct2-ui/windows/Windows.h>
 #include <openrct2/Context.h>
+#include <openrct2/Input.h>
 #include <openrct2/Diagnostic.h>
 #include <openrct2/FileClassifier.h>
 #include <openrct2/ParkImporter.h>
@@ -138,6 +139,9 @@ namespace OpenRCT2::Ui::Windows
         const ScenarioIndexEntry* _highlightedScenario = nullptr;
         ParkPreview _preview;
         BackgroundWorker::Job _previewLoadJob;
+        bool _touchListArmedStart = false;
+        bool _touchListDragged = false;
+        ScreenCoordsXY _touchListDownCoords{};
 
     public:
         ScenarioSelectWindow(std::function<void(std::string_view)> callback)
@@ -184,6 +188,8 @@ namespace OpenRCT2::Ui::Windows
 
                 _highlightedScenario = nullptr;
                 _preview = {};
+                _touchListArmedStart = false;
+                _touchListDragged = false;
 
                 updatePressedTab();
                 initialiseListItems();
@@ -510,35 +516,107 @@ namespace OpenRCT2::Ui::Windows
             }
         }
 
-        void onScrollMouseDown(int32_t scrollIndex, const ScreenCoordsXY& screenCoords) override
+        const ScenarioIndexEntry* ScenarioAt(const ScreenCoordsXY& screenCoords, bool* isLocked = nullptr) const
         {
             const int32_t scenarioItemHeight = GetScenarioListItemSize();
-
-            auto mutableScreenCoords = screenCoords;
+            auto y = screenCoords.y;
             for (const auto& listItem : _listItems)
             {
                 switch (listItem.type)
                 {
                     case ListItemType::heading:
-                        mutableScreenCoords.y -= 18;
+                        y -= 18;
                         break;
                     case ListItemType::scenario:
-                        mutableScreenCoords.y -= scenarioItemHeight;
-                        if (mutableScreenCoords.y < 0 && !listItem.scenario.is_locked)
+                        y -= scenarioItemHeight;
+                        if (y < 0)
                         {
-                            OpenRCT2::Audio::Play(Audio::SoundId::click1, 0, windowPos.x + (width / 2));
-                            gFirstTimeSaving = true;
-                            // Callback will likely close this window! So should always return after it.
-                            _callback(listItem.scenario.scenario->Path);
-                            return;
+                            if (isLocked != nullptr)
+                                *isLocked = listItem.scenario.is_locked;
+                            return listItem.scenario.is_locked ? nullptr : listItem.scenario.scenario;
                         }
                         break;
                 }
-                if (mutableScreenCoords.y < 0)
-                {
+                if (y < 0)
                     break;
-                }
             }
+            if (isLocked != nullptr)
+                *isLocked = false;
+            return nullptr;
+        }
+
+        void StartScenario(const ScenarioIndexEntry* scenario)
+        {
+            if (scenario == nullptr)
+                return;
+            OpenRCT2::Audio::Play(Audio::SoundId::click1, 0, windowPos.x + (width / 2));
+            gFirstTimeSaving = true;
+            // Callback will likely close this window! So should always return after it.
+            _callback(scenario->Path);
+        }
+
+        void onScrollMouseDown(int32_t scrollIndex, const ScreenCoordsXY& screenCoords) override
+        {
+            const CursorState* cursorState = ContextGetCursorState();
+            if (cursorState != nullptr && cursorState->touch)
+            {
+                // Highlight now; start only on a short second tap (see onScrollMouseUp).
+                bool locked = false;
+                const auto* underFinger = ScenarioAt(screenCoords, &locked);
+                _touchListDownCoords = screenCoords;
+                _touchListDragged = false;
+                _touchListArmedStart = underFinger != nullptr && underFinger == _highlightedScenario;
+                onScrollMouseOver(scrollIndex, screenCoords);
+                return;
+            }
+
+            if (auto* scenario = ScenarioAt(screenCoords); scenario != nullptr)
+                StartScenario(scenario);
+        }
+
+        void onScrollMouseDrag(int32_t scrollIndex, const ScreenCoordsXY& screenCoords) override
+        {
+            const CursorState* cursorState = ContextGetCursorState();
+            if (cursorState == nullptr || !cursorState->touch)
+                return;
+
+            constexpr int32_t kSlop = 12;
+            if (std::abs(screenCoords.y - _touchListDownCoords.y) > kSlop
+                || std::abs(screenCoords.x - _touchListDownCoords.x) > kSlop)
+            {
+                _touchListDragged = true;
+            }
+
+            onScrollMouseOver(scrollIndex, screenCoords);
+
+            // Nudge the list if the finger is near the visible top or bottom edge.
+            if (scrollIndex < 0 || scrollIndex >= static_cast<int32_t>(std::size(scrolls)))
+                return;
+            auto& scroll = scrolls[scrollIndex];
+            const auto& widget = widgets[WIDX_SCENARIOLIST];
+            int32_t viewHeight = widget.height() - 2;
+            const int32_t maxOffset = std::max(0, scroll.contentHeight - viewHeight);
+            constexpr int32_t kEdge = 28;
+            const int32_t visTop = scroll.contentOffsetY;
+            const int32_t visBottom = visTop + viewHeight;
+            if (screenCoords.y < visTop + kEdge)
+                scroll.contentOffsetY = std::max(0, scroll.contentOffsetY - 8);
+            else if (screenCoords.y > visBottom - kEdge)
+                scroll.contentOffsetY = std::min(maxOffset, scroll.contentOffsetY + 8);
+        }
+
+        void onScrollMouseUp(int32_t scrollIndex, const ScreenCoordsXY& screenCoords) override
+        {
+            const CursorState* cursorState = ContextGetCursorState();
+            if (cursorState == nullptr || !cursorState->touch)
+                return;
+            const bool shouldStart = _touchListArmedStart && !_touchListDragged;
+            _touchListArmedStart = false;
+            _touchListDragged = false;
+            if (!shouldStart)
+                return;
+            if (auto* scenario = ScenarioAt(screenCoords); scenario != nullptr && scenario == _highlightedScenario)
+                StartScenario(scenario);
         }
 
         void onScrollDraw(int32_t scrollIndex, RenderTarget& rt) override

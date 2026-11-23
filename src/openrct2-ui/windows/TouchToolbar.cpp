@@ -587,6 +587,7 @@ namespace OpenRCT2::Ui::Windows
             }
             if (existing->windowPos != pos)
                 WindowSetPosition(*existing, pos);
+            windowMgr->BringToFront(*existing);
         }
     }
 
