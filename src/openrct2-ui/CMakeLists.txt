@@ -52,8 +52,10 @@ add_executable(openrct2 ${OPENRCT2_UI_SOURCES} ${OPENRCT2_UI_MM_SOURCES})
 add_executable(OpenRCT2::openrct2 ALIAS openrct2)
 if (WIN32)
     # Embed the Windows icon and version resource (MinGW does not pick this up otherwise).
+    # Do not pass <FLAGS> to windres: C++ flags like -fstack-protector-strong are invalid there.
     target_sources(openrct2 PRIVATE "${ROOT_DIR}/resources/OpenRCT2.rc")
-    set(CMAKE_RC_FLAGS "${CMAKE_RC_FLAGS} -I ${ROOT_DIR}/resources")
+    set(CMAKE_RC_COMPILE_OBJECT
+        "<CMAKE_RC_COMPILER> -O coff <DEFINES> <INCLUDES> -I ${ROOT_DIR}/resources -i <SOURCE> -o <OBJECT>")
 endif ()
 
 SET_CHECK_CXX_FLAGS(openrct2)
