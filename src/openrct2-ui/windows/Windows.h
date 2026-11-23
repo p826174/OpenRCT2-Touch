@@ -361,6 +361,25 @@ namespace OpenRCT2::Ui::Windows
     void TouchToolbarRaise();
     void TouchToolbarMinimize();
     void TouchToolbarRestore();
+
+    // Re-entrancy guard for touch window hooks (Create / bring-to-front / raise / single-window).
+    bool TouchHookTryEnter();
+    void TouchHookLeave();
+    struct TouchHookGuard
+    {
+        bool entered;
+        TouchHookGuard()
+            : entered(TouchHookTryEnter())
+        {
+        }
+        ~TouchHookGuard()
+        {
+            if (entered)
+                TouchHookLeave();
+        }
+    };
+
+    void WindowRideConstructionTouchNudgeHeight(int32_t steps);
     void TouchGhostConfirmSync(const std::optional<ScreenCoordsXY>& ghostPos);
     // True when the footpath "construct on land" tool should use touch draw-a-line strokes.
     bool WindowFootpathTouchStrokeEligible();

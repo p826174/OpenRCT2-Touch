@@ -59,6 +59,7 @@ namespace OpenRCT2
     extern bool gTouchInputUsed;
     // When set, the next touch is delivered as a right click and the mode resets.
     extern bool gTouchRightClickMode;
+    extern bool gTouchOneShotRightClick;
 
     void InputScrollViewport(const ScreenCoordsXY& screenCoords);
     void InputScrollViewportSmooth(const ScreenCoordsXY& screenCoords);

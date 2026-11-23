@@ -76,6 +76,11 @@ namespace OpenRCT2::Ui::Windows
             drawStringCentredRaw(rt, screenCoords, _numLines, _text.data(), FontStyle::medium);
         }
 
+        void onMouseUp(WidgetIndex) override
+        {
+            close();
+        }
+
         void onPeriodicUpdate() override
         {
             // Close the window after 8 seconds of showing
@@ -98,6 +103,16 @@ namespace OpenRCT2::Ui::Windows
 
     WindowBase* ErrorOpen(std::string_view title, std::string_view message, bool autoClose)
     {
+        // A failed placement can try to open this error from inside another
+        // error open or window-create hook. Never recurse.
+        static bool s_errorOpenInProgress = false;
+        static std::string s_lastErrorText;
+        if (s_errorOpenInProgress)
+        {
+            auto* windowMgr = GetWindowManager();
+            return windowMgr->FindByClass(WindowClass::error);
+        }
+
         std::string buffer = "{WINDOW_COLOUR_1}";
         buffer.append(title);
 
@@ -122,9 +137,24 @@ namespace OpenRCT2::Ui::Windows
             return nullptr;
         }
 
-        // Close any existing error windows if they exist.
         auto* windowMgr = GetWindowManager();
+        if (auto* existing = windowMgr->FindByClass(WindowClass::error);
+            existing != nullptr && !existing->flags.has(WindowFlag::dead) && buffer == s_lastErrorText)
+        {
+            return existing;
+        }
+
+        // Close any existing error windows if they exist.
         windowMgr->CloseByClass(WindowClass::error);
+        s_lastErrorText = buffer;
+        s_errorOpenInProgress = true;
+        struct ErrorOpenReset
+        {
+            ~ErrorOpenReset()
+            {
+                s_errorOpenInProgress = false;
+            }
+        } reset;
 
         // How wide is the error string?
         int32_t width = Drawing::getStringWidthNewlined(buffer.data(), FontStyle::medium);

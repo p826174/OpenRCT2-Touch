@@ -3693,6 +3693,7 @@ namespace OpenRCT2::Ui::Windows
                     if (errorText == STR_NOT_ENOUGH_CASH_REQUIRES || errorText == STR_CAN_ONLY_BUILD_THIS_UNDERWATER
                         || errorText == STR_CAN_ONLY_BUILD_THIS_ON_WATER || errorText == STR_RIDE_CANT_BUILD_THIS_UNDERWATER
                         || errorText == STR_CAN_ONLY_BUILD_THIS_ABOVE_GROUND || errorText == STR_TOO_HIGH_FOR_SUPPORTS
+                        || errorText == STR_INVALID_HEIGHT
                         || zAttempts == (numAttempts - 1) || z < 0)
                     {
                         Audio::Play(Audio::SoundId::error, 0, state->position.x);
@@ -3745,6 +3746,7 @@ namespace OpenRCT2::Ui::Windows
                 if (errorText == STR_NOT_ENOUGH_CASH_REQUIRES || errorText == STR_CAN_ONLY_BUILD_THIS_UNDERWATER
                     || errorText == STR_CAN_ONLY_BUILD_THIS_ON_WATER || errorText == STR_CAN_ONLY_BUILD_THIS_ABOVE_GROUND
                     || errorText == STR_TOO_HIGH_FOR_SUPPORTS || errorText == STR_TOO_HIGH
+                    || errorText == STR_INVALID_HEIGHT
                     || errorText == STR_LOCAL_AUTHORITY_WONT_ALLOW_CONSTRUCTION_ABOVE_TREE_HEIGHT
                     || zAttempts == (numAttempts - 1) || z < 0)
                 {
@@ -5105,4 +5107,26 @@ namespace OpenRCT2::Ui::Windows
     {
         return WIDX_CLOSE;
     }
+
+    void WindowRideConstructionTouchNudgeHeight(int32_t steps)
+    {
+        if (steps == 0)
+            return;
+        if (GetWindowManager()->FindByClass(WindowClass::rideConstruction) == nullptr)
+            return;
+
+        if (!_trackPlaceShiftState)
+        {
+            _trackPlaceShiftState = true;
+            _trackPlaceShiftStart = {};
+            _trackPlaceShiftZ = 0;
+        }
+        _trackPlaceShiftZ += steps * kCoordsZStep;
+        // Stock shift-raising snaps to 8 units; clamp to a legal range.
+        _trackPlaceShiftZ = floor2(_trackPlaceShiftZ, 8);
+        _trackPlaceShiftZ = std::clamp(_trackPlaceShiftZ, -kMaximumTrackHeight, kMaximumTrackHeight);
+        _previousTrackPiece = {};
+        WindowRideConstructionUpdateActiveElements();
+    }
+
 } // namespace OpenRCT2::Ui::Windows

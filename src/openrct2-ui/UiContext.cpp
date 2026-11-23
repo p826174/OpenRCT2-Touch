@@ -141,6 +141,7 @@ private:
         // Drop the pending tap (no left click) and deliver a right click where the finger is.
         InputCancelTouchPan();
         _longPressFired = true;
+        gTouchOneShotRightClick = true;
         _cursorState.left = 0;
         _cursorState.touchDownTimestamp = 0;
         StoreMouseInput(MouseState::rightPress, _longPressPos);
@@ -823,6 +824,7 @@ public:
                     {
                         // Right-click mode from the touch toolbar: this touch is a right click.
                         gTouchRightClickMode = false;
+                        gTouchOneShotRightClick = true;
                         _cursorState.touchIsDouble = true;
                         GetWindowManager()->InvalidateByClass(WindowClass::touchToolbar);
                     }

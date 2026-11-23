@@ -32,6 +32,7 @@
 #include <openrct2/interface/Widget.h>
 #include <cmath>
 #include <openrct2/interface/Window.h>
+#include <openrct2/Diagnostic.h>
 #include <openrct2/core/Console.hpp>
 #include <openrct2/core/Guard.hpp>
 #include <openrct2/drawing/NewDrawing.h>
@@ -44,6 +45,29 @@
 using namespace OpenRCT2;
 using namespace OpenRCT2::Ui;
 using namespace OpenRCT2::Ui::Windows;
+
+namespace OpenRCT2::Ui::Windows
+{
+    static int32_t _touchHookDepth = 0;
+    static constexpr int32_t kTouchHookMaxDepth = 8;
+
+    bool TouchHookTryEnter()
+    {
+        if (_touchHookDepth >= kTouchHookMaxDepth)
+        {
+            LOG_WARNING("touch hook re-entry depth exceeded, bailing out");
+            return false;
+        }
+        _touchHookDepth++;
+        return true;
+    }
+
+    void TouchHookLeave()
+    {
+        if (_touchHookDepth > 0)
+            _touchHookDepth--;
+    }
+} // namespace OpenRCT2::Ui::Windows
 
 namespace OpenRCT2
 {
@@ -913,6 +937,9 @@ public:
             return;
         if (TouchWindowIsProtected(incoming, incomingFlags))
             return;
+        TouchHookGuard hook;
+        if (!hook.entered)
+            return;
 
         std::vector<WindowBase*> toClose;
         for (auto& w : gWindowList)
@@ -970,6 +997,9 @@ public:
     static void TouchScaleNewWindow(WindowBase& w, WindowFlags flags)
     {
         if (!Config::Get().general.touchBigWindows)
+            return;
+        TouchHookGuard hook;
+        if (!hook.entered)
             return;
         if (TouchWindowIsChrome(w.classification))
             return;
@@ -1149,8 +1179,17 @@ public:
 
         auto itNew = gWindowList.insert(itDestPos, std::move(wp));
         auto* created = itNew->get();
-        TouchScaleNewWindow(*created, flags);
-        TouchToolbarRaise();
+        {
+            TouchHookGuard hook;
+            if (hook.entered)
+            {
+                TouchScaleNewWindow(*created, flags);
+                // Don't raise the toolbar from overlay/error creates: that re-enters
+                // these hooks when a failed placement shows an error.
+                if (!TouchWindowIsChrome(created->classification))
+                    TouchToolbarRaise();
+            }
+        }
         return created;
     }
 
@@ -1599,7 +1638,11 @@ public:
                 }
             }
         }
-        TouchToolbarRaise();
+        {
+            TouchHookGuard hook;
+            if (hook.entered)
+                TouchToolbarRaise();
+        }
         return &w;
     }
 

@@ -609,6 +609,10 @@ namespace OpenRCT2::Ui::Windows
 
     void TouchToolbarRaise()
     {
+        TouchHookGuard hook;
+        if (!hook.entered)
+            return;
+
         auto* windowMgr = GetWindowManager();
         auto* raise = windowMgr->FindByClass(WindowClass::touchToolbar);
         if (raise == nullptr)

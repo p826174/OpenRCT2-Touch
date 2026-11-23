@@ -120,6 +120,7 @@ namespace OpenRCT2
     static bool TouchGhostPlaceEligible();
     static void TouchGhostEndDrag();
     bool gTouchRightClickMode = false;
+    bool gTouchOneShotRightClick = false;
     static void InputScrollBegin(WindowBase& w, WidgetIndex widgetIndex, const ScreenCoordsXY& screenCoords);
     static void InputScrollContinue(WindowBase& w, WidgetIndex widgetIndex, const ScreenCoordsXY& screenCoords);
     static void InputScrollEnd();
@@ -335,6 +336,25 @@ namespace OpenRCT2
                         break;
                     case MouseState::rightPress:
                         windowMgr->CloseByClass(WindowClass::tooltip);
+
+                        // Toolbar R-click / long-press: a one-shot right click at this
+                        // point, never a viewport drag-scroll (that used the OS cursor
+                        // and flung the camera to a map corner).
+                        if (gTouchOneShotRightClick)
+                        {
+                            gTouchOneShotRightClick = false;
+                            gTouchRightClickMode = false;
+                            if (w != nullptr)
+                            {
+                                w = windowMgr->BringToFront(*w);
+                            }
+                            if (widgetIndex != kWidgetIndexNull && widget != nullptr
+                                && widget->type == WidgetType::viewport)
+                            {
+                                ViewportInteractionRightClick(screenCoords);
+                            }
+                            break;
+                        }
 
                         if (w != nullptr)
                         {
@@ -701,6 +721,7 @@ namespace OpenRCT2
         toolWindow = windowMgr->FindByNumber(gCurrentToolWidget.windowClassification, gCurrentToolWidget.windowNumber);
         if (toolWindow != nullptr && gInputFlags.has(InputFlag::toolActive))
             toolWindow->onToolUp(gCurrentToolWidget.widgetIndex, *pos);
+        gInputFlags.unset(InputFlag::leftMousePressed);
     }
 
     void InputTouchGhostDiscard()
@@ -716,6 +737,12 @@ namespace OpenRCT2
         if (gCurrentToolWidget.windowClassification == WindowClass::footpath)
         {
             WindowFootpathTouchNudgeHeight(steps);
+            return;
+        }
+
+        if (gCurrentToolWidget.windowClassification == WindowClass::rideConstruction)
+        {
+            WindowRideConstructionTouchNudgeHeight(steps);
             return;
         }
 
