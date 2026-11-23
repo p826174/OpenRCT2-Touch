@@ -5124,7 +5124,7 @@ namespace OpenRCT2::Ui::Windows
         _trackPlaceShiftZ += steps * kCoordsZStep;
         // Stock shift-raising snaps to 8 units; clamp to a legal range.
         _trackPlaceShiftZ = floor2(_trackPlaceShiftZ, 8);
-        _trackPlaceShiftZ = std::clamp(_trackPlaceShiftZ, -kMaximumTrackHeight, kMaximumTrackHeight);
+        _trackPlaceShiftZ = std::clamp(_trackPlaceShiftZ, -static_cast<int32_t>(kMaximumTrackHeight), static_cast<int32_t>(kMaximumTrackHeight));
         _previousTrackPiece = {};
         WindowRideConstructionUpdateActiveElements();
     }
