@@ -378,7 +378,7 @@ namespace OpenRCT2::Ui::Windows
             snprintf(speedLabel, sizeof(speedLabel), "Speed %d", speed);
             DrawIcon(rt, WIDX_SPEED, SPR_G2_FASTFORWARD, speedLabel);
             DrawIcon(rt, WIDX_CLOSE_ALL, kImageIndexUndefined, "Close all");
-            DrawLabel(rt, WIDX_MINIMIZE, kImageIndexUndefined, "_");
+            DrawIcon(rt, WIDX_MINIMIZE, kImageIndexUndefined, "_");
             if (auto* ride = TouchToolbarCurrentRide(); ride != nullptr)
                 DrawIcon(rt, WIDX_RIDE_FLAG, TouchToolbarFlagSprite(ride->status), TouchToolbarFlagLabel(ride->status));
             else
@@ -675,7 +675,13 @@ namespace OpenRCT2::Ui::Windows
         void onDraw(Drawing::RenderTarget& rt) override
         {
             drawWidgets(rt);
-            DrawLabel(rt, 1, kImageIndexUndefined, "Touch");
+            const auto& widget = widgets[1];
+            const ScreenCoordsXY topLeft = windowPos + ScreenCoordsXY{ widget.left, widget.top };
+            TextPaint paint{ ColourWithFlags{ Drawing::Colour::white }.withFlag(ColourFlag::withOutline, true) };
+            paint.alignment = TextAlignment::centre;
+            paint.fontStyle = FontStyle::medium;
+            drawText(
+                rt, { topLeft.x + widget.width() / 2, topLeft.y + widget.height() / 2 - 6 }, "Touch", paint);
         }
     };
 
