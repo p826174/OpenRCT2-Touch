@@ -28,6 +28,7 @@
 #include <memory>
 #include <openrct2-ui/input/InputManager.h>
 #include <openrct2-ui/input/MouseInput.h>
+#include <openrct2-ui/interface/Widget.h>
 #include <openrct2-ui/interface/Window.h>
 #include <openrct2/Context.h>
 #include <openrct2/Diagnostic.h>
@@ -822,11 +823,20 @@ public:
                            && e.tfinger.timestamp - _cursorState.touchDownTimestamp < kTouchDoubleTimeout);
                     if (gTouchRightClickMode)
                     {
-                        // Right-click mode from the touch toolbar: this touch is a right click.
-                        gTouchRightClickMode = false;
-                        gTouchOneShotRightClick = true;
-                        _cursorState.touchIsDouble = true;
-                        GetWindowManager()->InvalidateByClass(WindowClass::touchToolbar);
+                        // Sticky toggle: map taps are right clicks, but leave the
+                        // toolbar and other windows as left clicks so they still work.
+                        auto* windowMgr = GetWindowManager();
+                        auto* hit = windowMgr->FindFromPoint(fingerPos);
+                        WidgetIndex hitWidget = kWidgetIndexNull;
+                        if (hit != nullptr)
+                            hitWidget = windowMgr->FindWidgetFromPoint(*hit, fingerPos);
+                        const bool onViewport = hit != nullptr && hitWidget != kWidgetIndexNull
+                            && hit->widgets[hitWidget].type == WidgetType::viewport;
+                        if (onViewport)
+                        {
+                            gTouchOneShotRightClick = true;
+                            _cursorState.touchIsDouble = true;
+                        }
                     }
                     _longPressFired = false;
                     _longPressPending = !_cursorState.touchIsDouble && Config::Get().general.touchLongPressRightClick;

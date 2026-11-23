@@ -337,13 +337,13 @@ namespace OpenRCT2
                     case MouseState::rightPress:
                         windowMgr->CloseByClass(WindowClass::tooltip);
 
-                        // Toolbar R-click / long-press: a one-shot right click at this
+                        // Toolbar R-click toggle / long-press: a right click at this
                         // point, never a viewport drag-scroll (that used the OS cursor
-                        // and flung the camera to a map corner).
+                        // and flung the camera to a map corner). The toolbar toggle
+                        // stays on until the user taps R-click again.
                         if (gTouchOneShotRightClick)
                         {
                             gTouchOneShotRightClick = false;
-                            gTouchRightClickMode = false;
                             if (w != nullptr)
                             {
                                 w = windowMgr->BringToFront(*w);
