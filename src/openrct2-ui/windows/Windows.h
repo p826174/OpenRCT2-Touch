@@ -360,6 +360,7 @@ namespace OpenRCT2::Ui::Windows
     void TouchGhostConfirmSync(const std::optional<ScreenCoordsXY>& ghostPos);
     // True when the footpath "construct on land" tool should use touch draw-a-line strokes.
     bool WindowFootpathTouchStrokeEligible();
+    void WindowFootpathTouchNudgeHeight(int32_t steps);
     // Big touch track-building bar along the bottom of the screen (shown while building track).
     void TouchTrackBarSync();
     // Stock ride construction widgets mirrored by the touch track bar, in bar order (-1 = group gap).

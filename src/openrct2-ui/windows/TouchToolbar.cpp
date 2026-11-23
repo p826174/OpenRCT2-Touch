@@ -370,24 +370,50 @@ namespace OpenRCT2::Ui::Windows
         }
     };
 
-    // Borderless OK / Rotate / X bubble that floats just above a parked touch ghost.
+    // Borderless confirm bubble that floats just above a parked touch ghost.
+    // Paths: OK / Up / Down / X.  Other tools: OK / Rotate / Up / Down / X.
     static constexpr int32_t kConfirmButton = 40;
-    static constexpr ScreenSize kConfirmWindowSize = { 3 * kConfirmButton + 4 * kGap, kConfirmButton + 2 * kGap };
+    static constexpr int32_t kConfirmMaxButtons = 5;
+
+    static bool ConfirmShowsRotate()
+    {
+        return gCurrentToolWidget.windowClassification != WindowClass::footpath;
+    }
+
+    static int32_t ConfirmButtonCount()
+    {
+        return ConfirmShowsRotate() ? 5 : 4;
+    }
+
+    static ScreenSize ConfirmWindowSize()
+    {
+        const int32_t n = ConfirmButtonCount();
+        return { n * kConfirmButton + (n + 1) * kGap, kConfirmButton + 2 * kGap };
+    }
 
     enum TouchGhostConfirmWidgetIdx : WidgetIndex
     {
         WIDX_GC_BACKGROUND,
         WIDX_GC_CONFIRM,
         WIDX_GC_ROTATE,
+        WIDX_GC_UP,
+        WIDX_GC_DOWN,
         WIDX_GC_DISCARD,
     };
 
+    static constexpr ScreenSize kConfirmWindowSizeMax
+        = { kConfirmMaxButtons * kConfirmButton + (kConfirmMaxButtons + 1) * kGap, kConfirmButton + 2 * kGap };
+
     static constexpr auto _touchGhostConfirmWidgets = makeWidgets(
-        makeWidget({ 0, 0 }, kConfirmWindowSize, WidgetType::frame, WindowColour::primary),
+        makeWidget({ 0, 0 }, kConfirmWindowSizeMax, WidgetType::frame, WindowColour::primary),
         makeWidget({ kGap, kGap }, { kConfirmButton, kConfirmButton }, WidgetType::button, WindowColour::secondary),
         makeWidget({ 2 * kGap + kConfirmButton, kGap }, { kConfirmButton, kConfirmButton }, WidgetType::button,
                    WindowColour::tertiary),
         makeWidget({ 3 * kGap + 2 * kConfirmButton, kGap }, { kConfirmButton, kConfirmButton }, WidgetType::button,
+                   WindowColour::tertiary),
+        makeWidget({ 4 * kGap + 3 * kConfirmButton, kGap }, { kConfirmButton, kConfirmButton }, WidgetType::button,
+                   WindowColour::tertiary),
+        makeWidget({ 5 * kGap + 4 * kConfirmButton, kGap }, { kConfirmButton, kConfirmButton }, WidgetType::button,
                    WindowColour::quaternary));
 
     class TouchGhostConfirmWindow final : public Window
@@ -401,10 +427,50 @@ namespace OpenRCT2::Ui::Windows
             colours[3] = ColourWithFlags{ Drawing::Colour::brightRed };
         }
 
+        void LayoutButtons()
+        {
+            const bool showRotate = ConfirmShowsRotate();
+            setWidgetDisabled(WIDX_GC_ROTATE, !showRotate);
+            widgets[WIDX_GC_ROTATE].setVisible(showRotate);
+            if (!showRotate)
+            {
+                // Keep the hidden Rotate widget off the button row so it cannot steal a tap.
+                widgets[WIDX_GC_ROTATE].left = 0;
+                widgets[WIDX_GC_ROTATE].right = 0;
+                widgets[WIDX_GC_ROTATE].top = 0;
+                widgets[WIDX_GC_ROTATE].bottom = 0;
+            }
+
+            const WidgetIndex orderWithRotate[] = { WIDX_GC_CONFIRM, WIDX_GC_ROTATE, WIDX_GC_UP, WIDX_GC_DOWN, WIDX_GC_DISCARD };
+            const WidgetIndex orderPath[] = { WIDX_GC_CONFIRM, WIDX_GC_UP, WIDX_GC_DOWN, WIDX_GC_DISCARD };
+            const WidgetIndex* order = showRotate ? orderWithRotate : orderPath;
+            const int32_t n = showRotate ? 5 : 4;
+            int32_t x = kGap;
+            for (int32_t i = 0; i < n; i++)
+            {
+                auto& w = widgets[order[i]];
+                w.left = static_cast<int16_t>(x);
+                w.right = static_cast<int16_t>(x + kConfirmButton - 1);
+                w.top = kGap;
+                w.bottom = static_cast<int16_t>(kGap + kConfirmButton - 1);
+                x += kConfirmButton + kGap;
+            }
+
+            const auto size = ConfirmWindowSize();
+            widgets[WIDX_GC_BACKGROUND].right = size.width - 1;
+            widgets[WIDX_GC_BACKGROUND].bottom = size.height - 1;
+            if (width != size.width || height != size.height)
+            {
+                width = size.width;
+                height = size.height;
+                minWidth = maxWidth = width;
+                minHeight = maxHeight = height;
+            }
+        }
+
         void onPrepareDraw() override
         {
-            // Path strokes follow the finger, so there is nothing to rotate.
-            setWidgetDisabled(WIDX_GC_ROTATE, gCurrentToolWidget.windowClassification == WindowClass::footpath);
+            LayoutButtons();
         }
 
         void onMouseUp(WidgetIndex widgetIndex) override
@@ -417,6 +483,12 @@ namespace OpenRCT2::Ui::Windows
                 case WIDX_GC_ROTATE:
                     // Rotate the parked ghost in place; the bubble stays open.
                     RunShortcut(ShortcutId::kInterfaceRotateConstruction);
+                    break;
+                case WIDX_GC_UP:
+                    InputTouchGhostNudgeHeight(1);
+                    break;
+                case WIDX_GC_DOWN:
+                    InputTouchGhostNudgeHeight(-1);
                     break;
                 case WIDX_GC_DISCARD:
                     InputTouchGhostDiscard();
@@ -452,7 +524,10 @@ namespace OpenRCT2::Ui::Windows
         {
             drawWidgets(rt);
             DrawLabel(rt, WIDX_GC_CONFIRM, kImageIndexUndefined, "OK");
-            DrawLabel(rt, WIDX_GC_ROTATE, SPR_ROTATE_ARROW, "Rotate");
+            if (widgets[WIDX_GC_ROTATE].isVisible())
+                DrawLabel(rt, WIDX_GC_ROTATE, SPR_ROTATE_ARROW, "Rotate");
+            DrawLabel(rt, WIDX_GC_UP, SPR_G2_ARROW_UP, "Up");
+            DrawLabel(rt, WIDX_GC_DOWN, SPR_G2_ARROW_DOWN, "Down");
             DrawLabel(rt, WIDX_GC_DISCARD, kImageIndexUndefined, "X");
         }
     };
@@ -468,24 +543,34 @@ namespace OpenRCT2::Ui::Windows
             return;
         }
 
+        const auto size = ConfirmWindowSize();
         // Centred above the ghost, far enough up that it never covers the spot that will be clicked.
         const int32_t screenWidth = ContextGetWidth();
         const int32_t screenHeight = ContextGetHeight();
-        ScreenCoordsXY pos = { ghostPos->x - kConfirmWindowSize.width / 2, ghostPos->y - kConfirmWindowSize.height - 56 };
+        ScreenCoordsXY pos = { ghostPos->x - size.width / 2, ghostPos->y - size.height - 56 };
         if (pos.y < TopToolbarHeight() + 1)
             pos.y = ghostPos->y + 40; // no room above: go below instead
-        pos.x = std::clamp(pos.x, 0, std::max(0, screenWidth - kConfirmWindowSize.width));
-        pos.y = std::clamp(pos.y, 0, std::max(0, screenHeight - kConfirmWindowSize.height));
+        pos.x = std::clamp(pos.x, 0, std::max(0, screenWidth - size.width));
+        pos.y = std::clamp(pos.y, 0, std::max(0, screenHeight - size.height));
 
         if (existing == nullptr)
         {
             windowMgr->Create<TouchGhostConfirmWindow>(
-                WindowClass::touchGhostConfirm, pos, kConfirmWindowSize,
+                WindowClass::touchGhostConfirm, pos, size,
                 { WindowFlag::stickToFront, WindowFlag::noTitleBar, WindowFlag::noSnapping, WindowFlag::noAutoClose });
         }
-        else if (existing->windowPos != pos)
+        else
         {
-            WindowSetPosition(*existing, pos);
+            if (existing->width != size.width || existing->height != size.height)
+            {
+                existing->width = size.width;
+                existing->height = size.height;
+                existing->minWidth = existing->maxWidth = size.width;
+                existing->minHeight = existing->maxHeight = size.height;
+                existing->invalidate();
+            }
+            if (existing->windowPos != pos)
+                WindowSetPosition(*existing, pos);
         }
     }
 

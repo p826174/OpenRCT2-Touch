@@ -38,8 +38,6 @@ namespace OpenRCT2::TouchPath
         uint8_t groundSlopeDir{};
         bool valid{};
         // True when this tile has standing water (water surface above the raw land).
-        // Do not use (waterZ > groundZ): a raised/sloped bank can lift groundZ up to
-        // the water line, which is what split r16 bridges into disconnected planks.
         bool hasWater{};
     };
 
@@ -76,6 +74,17 @@ namespace OpenRCT2::TouchPath
         return tile.z;
     }
 
+    // High end of a path on this tile (top of a sloped bank, otherwise the path height).
+    inline int32_t PathHighZ(const TileInfo& t)
+    {
+        return t.groundSlope == SlopeKind::sloped ? t.groundZ + kPlanPathHeightStep : t.groundZ;
+    }
+
+    inline int32_t PathLowZ(const TileInfo& t)
+    {
+        return t.groundZ;
+    }
+
     inline int32_t SnapUp(int32_t from, int32_t minZ)
     {
         if (minZ <= from)
@@ -92,11 +101,14 @@ namespace OpenRCT2::TouchPath
             return "too_low";
         if (tile.z > kPlanFootpathMaxHeight)
             return "too_high";
+        if (tile.slope == SlopeKind::sloped && tile.z + kPlanPathHeightStep > kPlanFootpathMaxHeight)
+            return "too_high";
         if (waterZ > tile.z)
             return "underwater";
         return nullptr;
     }
 
+    // Fill a span with a monotonic even grade from entryZ to landingZ. No mid-span dip.
     inline bool AppendBridge(
         std::vector<PlannedTile>& out, const std::vector<TileInfo>& infos, int32_t gapBegin, int32_t gapEnd, int32_t entryZ,
         int32_t landingZ, bool hasLanding, int32_t group)
@@ -105,22 +117,23 @@ namespace OpenRCT2::TouchPath
         if (n <= 0)
             return false;
 
-        int32_t deckZ = entryZ;
-        if (hasLanding)
-            deckZ = SnapUp(deckZ, landingZ);
+        const int32_t floorZ = std::min(entryZ, landingZ);
+        int32_t startZ = entryZ;
+        int32_t endZ = landingZ;
+        int32_t waterMax = 0;
         for (int32_t i = gapBegin; i < gapEnd; i++)
+            waterMax = std::max(waterMax, infos[i].waterZ);
+        if (waterMax > floorZ)
         {
-            if (infos[i].waterZ > deckZ)
-                deckZ = SnapUp(deckZ, infos[i].waterZ);
+            const int32_t lift = SnapUp(floorZ, waterMax) - floorZ;
+            startZ += lift;
+            endZ += lift;
         }
 
-        if (deckZ < kPlanFootpathMinHeight || deckZ > kPlanFootpathMaxHeight)
+        if (std::min(startZ, endZ) < kPlanFootpathMinHeight || std::max(startZ, endZ) > kPlanFootpathMaxHeight)
             return false;
 
-        const int32_t riseIn = std::max(0, (deckZ - entryZ) / kPlanPathHeightStep);
-        const int32_t dropOut = hasLanding ? std::max(0, (deckZ - landingZ) / kPlanPathHeightStep) : 0;
-        if (riseIn + dropOut > n)
-            return false;
+        const int32_t riseSteps = (endZ - startZ) / kPlanPathHeightStep;
 
         std::vector<PlannedTile> span;
         span.reserve(static_cast<size_t>(n));
@@ -136,26 +149,29 @@ namespace OpenRCT2::TouchPath
             else if (k > 0)
                 dir = DirectionBetween(infos[idx - 1].x, infos[idx - 1].y, info.x, info.y);
 
+            // Bias so a small rise is centred in the span, not piled at the end.
+            const int32_t zStart = startZ + ((k * riseSteps + n / 2) / n) * kPlanPathHeightStep;
+            const int32_t zEnd = startZ + (((k + 1) * riseSteps + n / 2) / n) * kPlanPathHeightStep;
+
             PlannedTile pt{};
             pt.x = info.x;
             pt.y = info.y;
             pt.group = group;
-            if (k < riseIn)
+            if (zEnd > zStart)
             {
-                pt.z = entryZ + k * kPlanPathHeightStep;
+                pt.z = zStart;
                 pt.slope = SlopeKind::sloped;
                 pt.slopeDir = dir;
             }
-            else if (k >= n - dropOut)
+            else if (zEnd < zStart)
             {
-                const int32_t offset = k - (n - dropOut);
-                pt.z = deckZ - (offset + 1) * kPlanPathHeightStep;
+                pt.z = zEnd;
                 pt.slope = SlopeKind::sloped;
                 pt.slopeDir = DirectionReverse(dir);
             }
             else
             {
-                pt.z = deckZ;
+                pt.z = zStart;
                 pt.slope = SlopeKind::flat;
                 pt.slopeDir = 0;
             }
@@ -179,21 +195,18 @@ namespace OpenRCT2::TouchPath
             return out;
 
         const int32_t n = static_cast<int32_t>(infos.size());
+        // Begin/end heights are the top of the path on the first and last tiles
+        // (the high end of a sloped bank, not the bottom of the slope into a canyon).
+        const int32_t h0 = PathHighZ(infos.front());
+        const int32_t h1 = PathHighZ(infos.back());
+        const int32_t floorZ = std::min(h0, h1);
+
         int32_t group = 0;
         int32_t i = 0;
         while (i < n)
         {
-            const bool haveEntry = !out.empty();
-            int32_t entryZ = 0;
-            if (haveEntry)
-            {
-                const uint8_t toward = DirectionBetween(out.back().x, out.back().y, infos[i].x, infos[i].y);
-                entryZ = ExitZ(out.back(), toward);
-            }
-
-            const bool dropTooFar = haveEntry && infos[i].valid && !infos[i].hasWater
-                && (entryZ - infos[i].groundZ) > kPlanPathHeightStep;
-            const bool needsGap = !infos[i].valid || infos[i].hasWater || dropTooFar;
+            const bool belowFloor = infos[i].valid && PathLowZ(infos[i]) < floorZ;
+            const bool needsGap = !infos[i].valid || infos[i].hasWater || belowFloor;
 
             if (!needsGap)
             {
@@ -209,19 +222,9 @@ namespace OpenRCT2::TouchPath
                 continue;
             }
 
-            const int32_t bankZ = haveEntry ? entryZ : 0;
             int32_t j = i;
-            while (j < n)
-            {
-                if (!infos[j].valid || infos[j].hasWater)
-                {
-                    j++;
-                    continue;
-                }
-                if (!haveEntry || infos[j].groundZ >= bankZ - kPlanPathHeightStep)
-                    break;
+            while (j < n && (!infos[j].valid || infos[j].hasWater || PathLowZ(infos[j]) < floorZ))
                 j++;
-            }
 
             if (j <= i)
             {
@@ -240,17 +243,62 @@ namespace OpenRCT2::TouchPath
                 continue;
             }
 
-            const bool hasLanding = j < n && infos[j].valid && !infos[j].hasWater;
-            if (!haveEntry && !hasLanding)
-                break;
+            const bool haveEntry = !out.empty();
+            int32_t entryZ = h0;
+            if (haveEntry)
+            {
+                const uint8_t toward = DirectionBetween(out.back().x, out.back().y, infos[i].x, infos[i].y);
+                entryZ = ExitZ(out.back(), toward);
+            }
+            entryZ = std::max(entryZ, floorZ);
 
-            const int32_t useEntryZ = haveEntry ? entryZ : infos[j].groundZ;
-            const int32_t landingZ = hasLanding ? infos[j].groundZ : useEntryZ;
+            const bool hasLanding = j < n && infos[j].valid && !infos[j].hasWater && PathLowZ(infos[j]) >= floorZ;
+            int32_t landingZ = hasLanding ? infos[j].groundZ : h1;
+            landingZ = std::max(landingZ, floorZ);
+
             group++;
-            AppendBridge(out, infos, i, j, useEntryZ, landingZ, hasLanding, group);
+            AppendBridge(out, infos, i, j, entryZ, landingZ, hasLanding, group);
             i = j;
         }
 
         return out;
+    }
+
+    // Largest uniform Z offset (in raw units) that keeps every tile legal.
+    inline int32_t ClampDeltaZ(const std::vector<PlannedTile>& plan, const std::vector<TileInfo>& infos, int32_t deltaZ)
+    {
+        if (plan.empty() || deltaZ == 0)
+            return 0;
+
+        int32_t allowedMin = -kPlanFootpathMaxHeight;
+        int32_t allowedMax = kPlanFootpathMaxHeight;
+        for (const auto& p : plan)
+        {
+            int32_t waterZ = 0;
+            for (const auto& info : infos)
+            {
+                if (info.x == p.x && info.y == p.y)
+                {
+                    waterZ = info.waterZ;
+                    break;
+                }
+            }
+            const int32_t top = p.slope == SlopeKind::sloped ? p.z + kPlanPathHeightStep : p.z;
+            allowedMin = std::max(allowedMin, kPlanFootpathMinHeight - p.z);
+            if (waterZ > 0)
+                allowedMin = std::max(allowedMin, waterZ - p.z);
+            allowedMax = std::min(allowedMax, kPlanFootpathMaxHeight - top);
+        }
+        if (allowedMin > allowedMax)
+            return 0;
+        return std::clamp(deltaZ, allowedMin, allowedMax);
+    }
+
+    inline void ApplyDeltaZ(std::vector<PlannedTile>& plan, int32_t deltaZ)
+    {
+        if (deltaZ == 0)
+            return;
+        for (auto& p : plan)
+            p.z += deltaZ;
     }
 } // namespace OpenRCT2::TouchPath

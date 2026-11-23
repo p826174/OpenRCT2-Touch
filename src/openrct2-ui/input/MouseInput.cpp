@@ -30,6 +30,7 @@
 #include <openrct2/interface/Viewport.h>
 #include <openrct2/interface/WindowTypes.h>
 #include <openrct2/ui/WindowManager.h>
+#include <openrct2/world/Footpath.h>
 #include <openrct2/world/Map.h>
 #include <openrct2/world/Scenery.h>
 #include <optional>
@@ -705,6 +706,31 @@ namespace OpenRCT2
     void InputTouchGhostDiscard()
     {
         TouchGhostReset();
+    }
+
+    void InputTouchGhostNudgeHeight(int32_t steps)
+    {
+        if (steps == 0)
+            return;
+
+        if (gCurrentToolWidget.windowClassification == WindowClass::footpath)
+        {
+            WindowFootpathTouchNudgeHeight(steps);
+            return;
+        }
+
+        // Scenery / similar tools already have a place-Z when shift-raising.
+        if (gCurrentToolWidget.windowClassification == WindowClass::scenery
+            || gCurrentToolWidget.windowClassification == WindowClass::trackDesignPlace
+            || gCurrentToolWidget.windowClassification == WindowClass::editorParkEntrance)
+        {
+            if (gSceneryPlaceZ == 0)
+                return;
+            gSceneryShiftPressed = 1;
+            const int32_t next = std::clamp(
+                static_cast<int32_t>(gSceneryPlaceZ) + steps * kCoordsZStep, kCoordsZStep, kFootpathMaxHeight);
+            gSceneryPlaceZ = static_cast<int16_t>(next);
+        }
     }
 
     bool InputTouchGhostIsDragging()

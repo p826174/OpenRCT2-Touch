@@ -177,6 +177,7 @@ namespace OpenRCT2::Ui::Windows
     static CoordsXY _touchStrokeOrigin;
     static TouchStrokeAxis _touchStrokeFirstAxis = TouchStrokeAxis::unset;
     static uint32_t _touchStrokeSerialSeen = 0xFFFFFFFF;
+    static int32_t _touchPathHeightOffset = 0;
 
     // Walk along one axis from `from` toward `to` (the other coordinate of `from` is kept).
     static void TouchStrokeAppendAxis(CoordsXY from, const CoordsXY& to, bool alongX)
@@ -303,7 +304,13 @@ namespace OpenRCT2::Ui::Windows
             infos.push_back(info);
         }
 
-        const auto planned = TouchPath::PlanTiles(infos);
+        auto planned = TouchPath::PlanTiles(infos);
+        const int32_t rawDelta = _touchPathHeightOffset * TouchPath::kPlanPathHeightStep;
+        const int32_t delta = TouchPath::ClampDeltaZ(planned, infos, rawDelta);
+        if (TouchPath::kPlanPathHeightStep != 0)
+            _touchPathHeightOffset = delta / TouchPath::kPlanPathHeightStep;
+        TouchPath::ApplyDeltaZ(planned, delta);
+
         std::vector<TouchPlannedTile> out;
         out.reserve(planned.size());
         for (const auto& p : planned)
@@ -652,6 +659,7 @@ namespace OpenRCT2::Ui::Windows
         {
             _touchStroke.clear();
             _touchStrokeFirstAxis = TouchStrokeAxis::unset;
+            _touchPathHeightOffset = 0;
             FootpathUpdateProvisional();
             gMapSelectFlags.unset(MapSelectFlag::enable);
             if (_windowFootpathCost != kMoney64Undefined)
@@ -679,6 +687,7 @@ namespace OpenRCT2::Ui::Windows
                 _touchStrokeSerialSeen = serial;
                 _touchStroke.clear();
                 _touchStrokeFirstAxis = TouchStrokeAxis::unset;
+                _touchPathHeightOffset = 0;
                 changed = true;
             }
 
@@ -2332,6 +2341,14 @@ namespace OpenRCT2::Ui::Windows
         return cursorState != nullptr && cursorState->touch && Config::Get().general.touchPathDraw
             && gInputFlags.has(InputFlag::toolActive) && gCurrentToolWidget.windowClassification == WindowClass::footpath
             && gCurrentToolWidget.widgetIndex == WIDX_CONSTRUCT_ON_LAND;
+    }
+
+    void WindowFootpathTouchNudgeHeight(int32_t steps)
+    {
+        if (steps == 0 || _touchStroke.empty())
+            return;
+        _touchPathHeightOffset += steps;
+        FootpathRecheckProvisional();
     }
 
     void ToggleFootpathWindow()

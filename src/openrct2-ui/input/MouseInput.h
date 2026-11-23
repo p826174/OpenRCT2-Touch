@@ -48,6 +48,7 @@ namespace OpenRCT2
     std::optional<ScreenCoordsXY> InputTouchGhostParkedPos();
     void InputTouchGhostConfirm();
     void InputTouchGhostDiscard();
+    void InputTouchGhostNudgeHeight(int32_t steps);
     // Touch path strokes: whether a finger is dragging the ghost / a ghost is parked, and a serial that
     // changes whenever a new stroke starts (fresh press, tap elsewhere, confirm, discard).
     bool InputTouchGhostIsDragging();
