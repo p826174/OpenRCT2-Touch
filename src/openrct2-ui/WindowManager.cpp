@@ -29,6 +29,8 @@
 #include <openrct2/audio/Audio.h>
 #include <openrct2/Input.h>
 #include <openrct2/config/Config.h>
+#include <openrct2/interface/Widget.h>
+#include <cmath>
 #include <openrct2/interface/Window.h>
 #include <openrct2/core/Console.hpp>
 #include <openrct2/core/Guard.hpp>
@@ -157,6 +159,8 @@ public:
                 return TopToolbarOpen();
             case WindowClass::touchToolbar:
                 return TouchToolbarOpen();
+            case WindowClass::touchToolbarTab:
+                return TouchToolbarTabOpen();
             case WindowClass::viewClipping:
                 return ViewClippingOpen();
             case WindowClass::viewport:
@@ -892,6 +896,7 @@ public:
             case WindowClass::titleVersion:
             case WindowClass::scenarioSelect:
             case WindowClass::touchToolbar:
+            case WindowClass::touchToolbarTab:
             case WindowClass::touchGhostConfirm:
             case WindowClass::touchTrackBar:
             case WindowClass::editorInventionListDrag:
@@ -928,6 +933,125 @@ public:
             }
             Close(*w);
         }
+    }
+
+
+    static bool TouchWindowIsChrome(WindowClass cls)
+    {
+        switch (cls)
+        {
+            case WindowClass::mainWindow:
+            case WindowClass::topToolbar:
+            case WindowClass::gameStatusBar:
+            case WindowClass::parkInfoPanel:
+            case WindowClass::dateInfoPanel:
+            case WindowClass::tooltip:
+            case WindowClass::dropdown:
+            case WindowClass::mapTooltip:
+            case WindowClass::newsTicker:
+            case WindowClass::error:
+            case WindowClass::textinput:
+            case WindowClass::progressWindow:
+            case WindowClass::touchToolbar:
+            case WindowClass::touchToolbarTab:
+            case WindowClass::touchGhostConfirm:
+            case WindowClass::touchTrackBar:
+            case WindowClass::titleMenu:
+            case WindowClass::titleExit:
+            case WindowClass::titleLogo:
+            case WindowClass::titleOptions:
+            case WindowClass::titleVersion:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    static void TouchScaleNewWindow(WindowBase& w, WindowFlags flags)
+    {
+        if (!Config::Get().general.touchBigWindows)
+            return;
+        if (TouchWindowIsChrome(w.classification))
+            return;
+        if (!w.canResize())
+            return;
+
+        const int32_t screenW = ContextGetWidth();
+        const int32_t screenH = ContextGetHeight();
+        int32_t availTop = (gLegacyScene == LegacyScene::titleSequence) ? 1 : TopToolbarHeight() + 1;
+        int32_t availBottom = screenH;
+        auto* windowMgr = GetWindowManager();
+        if (auto* status = windowMgr->FindByClass(WindowClass::gameStatusBar);
+            status != nullptr && !status->flags.has(WindowFlag::dead))
+        {
+            availBottom = std::min(availBottom, status->windowPos.y);
+        }
+        if (auto* track = windowMgr->FindByClass(WindowClass::touchTrackBar);
+            track != nullptr && !track->flags.has(WindowFlag::dead))
+        {
+            availBottom = std::min(availBottom, track->windowPos.y);
+        }
+        const int32_t availH = std::max(80, availBottom - availTop);
+        const int32_t availW = screenW;
+
+        // Already filling a good share of the screen (e.g. a remembered size): leave it.
+        if (static_cast<int64_t>(w.width) * w.height * 4 >= static_cast<int64_t>(availW) * availH)
+            return;
+
+        constexpr float kScale = 1.75f;
+        auto scaleVal = [](int32_t v) -> int32_t {
+            return std::max(v, static_cast<int32_t>(std::lround(static_cast<float>(v) * kScale)));
+        };
+
+        int32_t newW = std::min(scaleVal(w.width), availW);
+        int32_t newH = std::min(scaleVal(w.height), availH);
+        int32_t newMinW = std::min(scaleVal(w.minWidth), newW);
+        int32_t newMinH = std::min(scaleVal(w.minHeight), newH);
+        int32_t newMaxW = w.maxWidth;
+        int32_t newMaxH = w.maxHeight;
+        if (w.maxWidth > w.minWidth)
+            newMaxW = std::max(newW, std::min(scaleVal(w.maxWidth), availW));
+        else
+            newMaxW = std::max(w.maxWidth, newW);
+        if (w.maxHeight > w.minHeight)
+            newMaxH = std::max(newH, std::min(scaleVal(w.maxHeight), availH));
+        else
+            newMaxH = std::max(w.maxHeight, newH);
+
+        newMinW = std::min(newMinW, newMaxW);
+        newMinH = std::min(newMinH, newMaxH);
+        newW = std::clamp(newW, newMinW, newMaxW);
+        newH = std::clamp(newH, newMinH, newMaxH);
+
+        w.minWidth = newMinW;
+        w.minHeight = newMinH;
+        w.maxWidth = newMaxW;
+        w.maxHeight = newMaxH;
+        w.width = newW;
+        w.height = newH;
+        w.resizeFrame();
+        w.onResize();
+
+        int32_t x = w.windowPos.x;
+        int32_t y = w.windowPos.y;
+        if (flags.has(WindowFlag::centreScreen))
+        {
+            x = (availW - newW) / 2;
+            y = availTop + (availH - newH) / 2;
+        }
+        else
+        {
+            if (y < availTop)
+                y = availTop;
+            if (y + newH > availBottom)
+                y = std::max(availTop, availBottom - newH);
+            if (x + newW > availW)
+                x = std::max(0, availW - newW);
+            if (x < 0)
+                x = 0;
+        }
+        w.windowPos = { x, y };
+        w.invalidate();
     }
 
     WindowBase* Create(
@@ -1024,7 +1148,10 @@ public:
         wp->onOpen();
 
         auto itNew = gWindowList.insert(itDestPos, std::move(wp));
-        return itNew->get();
+        auto* created = itNew->get();
+        TouchScaleNewWindow(*created, flags);
+        TouchToolbarRaise();
+        return created;
     }
 
     /**
@@ -1472,6 +1599,7 @@ public:
                 }
             }
         }
+        TouchToolbarRaise();
         return &w;
     }
 

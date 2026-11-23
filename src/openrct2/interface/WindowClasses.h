@@ -108,6 +108,7 @@ namespace OpenRCT2
         touchToolbar = 226,
         touchGhostConfirm = 227,
         touchTrackBar = 228,
+        touchToolbarTab = 229,
 
         null = 255,
     };

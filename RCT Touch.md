@@ -13,6 +13,7 @@ You need your own copy of RollerCoaster Tycoon 2 to play. RCT Touch does not inc
 - Straight-line and 90° corner path drawing, with auto-bridges that stay at or above the bank height
 - A large coaster-builder track bar along the bottom
 - Optional one-window-at-a-time mode (on by default)
+- Bigger default windows, and a floating toolbar that stays on top and can be minimised
 
 The executable is still named openrct2.exe so it works with the usual OpenRCT2 data files and your existing saves. Config and saves stay in the OpenRCT2 user folder.
 
@@ -20,7 +21,7 @@ The executable is still named openrct2.exe so it works with the usual OpenRCT2 d
 
 RCT Touch is licensed under the GNU General Public License version 3 (GPLv3). The licence is in licence.txt.
 
-This is a modified version of OpenRCT2 (https://openrct2.io, https://github.com/OpenRCT2/OpenRCT2). The source for this release is in the companion file "RCT Touch r19 source.bundle". Last changed: 22 November 2026.
+This is a modified version of OpenRCT2 (https://openrct2.io, https://github.com/OpenRCT2/OpenRCT2). The source for this release is in the companion file "RCT Touch r20 source.bundle". Last changed: 22 November 2026.
 
 RCT Touch is not affiliated with or endorsed by the OpenRCT2 team.
 

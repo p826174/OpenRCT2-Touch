@@ -29,7 +29,9 @@
 #include <openrct2/actions/ride/RideSetStatusAction.h>
 #include <openrct2/config/Config.h>
 #include <openrct2/core/EnumUtils.hpp>
+#include <openrct2/interface/Window.h>
 #include <openrct2/interface/WindowBase.h>
+#include <openrct2/localisation/Formatter.h>
 #include <openrct2/localisation/StringIds.h>
 #include <openrct2/ride/Ride.h>
 #include <openrct2/drawing/Drawing.h>
@@ -65,6 +67,7 @@ namespace OpenRCT2::Ui::Windows
         WIDX_PAUSE,
         WIDX_SPEED,
         WIDX_CLOSE_ALL,
+        WIDX_MINIMIZE,
     };
 
     static constexpr ScreenCoordsXY ButtonPos(int32_t col, int32_t row)
@@ -87,7 +90,8 @@ namespace OpenRCT2::Ui::Windows
         makeWidget(ButtonPos(2, 2), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary), // r-click
         makeWidget(ButtonPos(0, 3), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary), // pause
         makeWidget(ButtonPos(1, 3), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary), // speed
-        makeWidget(ButtonPos(2, 3), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary)); // close all
+        makeWidget(ButtonPos(2, 3), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary), // close all
+        makeWidget({ 0, 0 }, { kCaptionHeight - 2, kCaptionHeight - 2 }, WidgetType::button, WindowColour::secondary)); // minimize
 
     static void RunShortcut(std::string_view id)
     {
@@ -98,6 +102,7 @@ namespace OpenRCT2::Ui::Windows
 
     // Last ride the player opened, focused, or was constructing. Kept after those windows close.
     static RideId _touchToolbarRideId = RideId::GetNull();
+    static bool _touchToolbarMinimized = false;
 
     static Ride* TouchToolbarCurrentRide()
     {
@@ -242,6 +247,9 @@ namespace OpenRCT2::Ui::Windows
                 case WIDX_CLOSE_ALL:
                     RunShortcut(ShortcutId::kInterfaceCloseAll);
                     break;
+                case WIDX_MINIMIZE:
+                    TouchToolbarMinimize();
+                    return;
             }
             invalidate();
         }
@@ -312,6 +320,13 @@ namespace OpenRCT2::Ui::Windows
 
         void onPrepareDraw() override
         {
+            const int32_t minSize = kCaptionHeight - 2;
+            widgets[WIDX_MINIMIZE].left = static_cast<int16_t>(width - minSize - 2);
+            widgets[WIDX_MINIMIZE].right = static_cast<int16_t>(width - 3);
+            widgets[WIDX_MINIMIZE].top = 1;
+            widgets[WIDX_MINIMIZE].bottom = static_cast<int16_t>(minSize);
+            widgets[WIDX_CAPTION].right = static_cast<int16_t>(widgets[WIDX_MINIMIZE].left - 1);
+
             setWidgetPressed(WIDX_RIGHT_CLICK, gTouchRightClickMode);
             setWidgetPressed(WIDX_PAUSE, GameIsPaused());
             const bool ghostParked = InputTouchGhostParkedPos().has_value();
@@ -363,6 +378,7 @@ namespace OpenRCT2::Ui::Windows
             snprintf(speedLabel, sizeof(speedLabel), "Speed %d", speed);
             DrawIcon(rt, WIDX_SPEED, SPR_G2_FASTFORWARD, speedLabel);
             DrawIcon(rt, WIDX_CLOSE_ALL, kImageIndexUndefined, "Close all");
+            DrawLabel(rt, WIDX_MINIMIZE, kImageIndexUndefined, "_");
             if (auto* ride = TouchToolbarCurrentRide(); ride != nullptr)
                 DrawIcon(rt, WIDX_RIDE_FLAG, TouchToolbarFlagSprite(ride->status), TouchToolbarFlagLabel(ride->status));
             else
@@ -574,14 +590,167 @@ namespace OpenRCT2::Ui::Windows
         }
     }
 
+    static bool TouchIsOverlayWindow(WindowClass cls)
+    {
+        switch (cls)
+        {
+            case WindowClass::dropdown:
+            case WindowClass::tooltip:
+            case WindowClass::mapTooltip:
+            case WindowClass::error:
+            case WindowClass::textinput:
+            case WindowClass::progressWindow:
+            case WindowClass::touchGhostConfirm:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    void TouchToolbarRaise()
+    {
+        auto* windowMgr = GetWindowManager();
+        auto* raise = windowMgr->FindByClass(WindowClass::touchToolbar);
+        if (raise == nullptr)
+            raise = windowMgr->FindByClass(WindowClass::touchToolbarTab);
+        if (raise == nullptr || raise->flags.has(WindowFlag::dead))
+            return;
+
+        auto itSrc = WindowGetIterator(raise);
+        if (itSrc == gWindowList.end())
+            return;
+
+        auto itDest = gWindowList.end();
+        for (auto it = gWindowList.begin(); it != gWindowList.end(); ++it)
+        {
+            if ((*it)->flags.has(WindowFlag::dead))
+                continue;
+            if (TouchIsOverlayWindow((*it)->classification))
+            {
+                itDest = it;
+                break;
+            }
+        }
+        if (itSrc == itDest || std::next(itSrc) == itDest)
+            return;
+
+        auto ptr = std::move(*itSrc);
+        gWindowList.erase(itSrc);
+
+        itDest = gWindowList.end();
+        for (auto it = gWindowList.begin(); it != gWindowList.end(); ++it)
+        {
+            if ((*it)->flags.has(WindowFlag::dead))
+                continue;
+            if (TouchIsOverlayWindow((*it)->classification))
+            {
+                itDest = it;
+                break;
+            }
+        }
+        gWindowList.insert(itDest, std::move(ptr));
+        raise->invalidate();
+    }
+
+    static constexpr ScreenSize kTabSize = { 40, 88 };
+
+    class TouchToolbarTabWindow final : public Window
+    {
+        void onOpen() override
+        {
+            static const auto tabWidgets = makeWidgets(
+                makeWidget({ 0, 0 }, kTabSize, WidgetType::frame, WindowColour::primary),
+                makeWidget({ 2, 2 }, { kTabSize.width - 4, kTabSize.height - 4 }, WidgetType::button, WindowColour::secondary));
+            setWidgets(tabWidgets);
+            for (uint8_t i = 0; i < 4; i++)
+                colours[i] = ThemeGetColour(WindowClass::topToolbar, i);
+            initScrollWidgets();
+        }
+
+        void onMouseUp(WidgetIndex) override
+        {
+            TouchToolbarRestore();
+        }
+
+        void onDraw(Drawing::RenderTarget& rt) override
+        {
+            drawWidgets(rt);
+            DrawLabel(rt, 1, kImageIndexUndefined, "Touch");
+        }
+    };
+
+    // onDraw is filled properly after we know the text helper used in this file.
+
+    WindowBase* TouchToolbarTabOpen()
+    {
+        if (gLegacyScene == LegacyScene::titleSequence)
+            return nullptr;
+
+        auto* windowMgr = GetWindowManager();
+        if (auto* existing = windowMgr->FindByClass(WindowClass::touchToolbarTab);
+            existing != nullptr && !existing->flags.has(WindowFlag::dead))
+        {
+            return existing;
+        }
+
+        const int32_t screenWidth = ContextGetWidth();
+        const int32_t screenHeight = ContextGetHeight();
+        int32_t y = Config::Get().general.touchToolbarY;
+        if (y < 0)
+            y = 60;
+        y = std::clamp(y, static_cast<int32_t>(TopToolbarHeight()) + 1, std::max(0, screenHeight - kTabSize.height - 4));
+        const int32_t x = std::max(0, screenWidth - kTabSize.width);
+
+        return windowMgr->Create<TouchToolbarTabWindow>(
+            WindowClass::touchToolbarTab, ScreenCoordsXY(x, y), kTabSize,
+            { WindowFlag::stickToFront, WindowFlag::noTitleBar, WindowFlag::noSnapping, WindowFlag::noAutoClose });
+    }
+
+    void TouchToolbarMinimize()
+    {
+        _touchToolbarMinimized = true;
+        auto* windowMgr = GetWindowManager();
+        if (auto* toolbar = windowMgr->FindByClass(WindowClass::touchToolbar);
+            toolbar != nullptr && !toolbar->flags.has(WindowFlag::dead))
+        {
+            windowMgr->Close(*toolbar);
+        }
+        TouchToolbarTabOpen();
+        Formatter ft;
+        ft.Add<const char*>("The touch toolbar is hidden. Tap the tab on the edge of the screen to show it again.");
+        ContextShowError(STR_STRING, kStringIdNone, ft, true);
+    }
+
+    void TouchToolbarRestore()
+    {
+        _touchToolbarMinimized = false;
+        auto* windowMgr = GetWindowManager();
+        if (auto* tab = windowMgr->FindByClass(WindowClass::touchToolbarTab);
+            tab != nullptr && !tab->flags.has(WindowFlag::dead))
+        {
+            windowMgr->Close(*tab);
+        }
+        TouchToolbarOpen();
+    }
+
     WindowBase* TouchToolbarOpen()
     {
         if (gLegacyScene == LegacyScene::titleSequence)
             return nullptr;
 
         auto* windowMgr = GetWindowManager();
-        if (auto* existing = windowMgr->FindByClass(WindowClass::touchToolbar); existing != nullptr)
+        if (_touchToolbarMinimized)
+            return TouchToolbarTabOpen();
+
+        if (auto* existing = windowMgr->FindByClass(WindowClass::touchToolbar);
+            existing != nullptr && !existing->flags.has(WindowFlag::dead))
             return existing;
+
+        if (auto* tab = windowMgr->FindByClass(WindowClass::touchToolbarTab);
+            tab != nullptr && !tab->flags.has(WindowFlag::dead))
+        {
+            windowMgr->Close(*tab);
+        }
 
         const int32_t screenWidth = ContextGetWidth();
         const int32_t screenHeight = ContextGetHeight();
@@ -597,6 +766,6 @@ namespace OpenRCT2::Ui::Windows
 
         return windowMgr->Create<TouchToolbarWindow>(
             WindowClass::touchToolbar, ScreenCoordsXY(x, y), kWindowSize,
-            { WindowFlag::stickToFront, WindowFlag::noTitleBar });
+            { WindowFlag::stickToFront, WindowFlag::noTitleBar, WindowFlag::noAutoClose });
     }
 } // namespace OpenRCT2::Ui::Windows

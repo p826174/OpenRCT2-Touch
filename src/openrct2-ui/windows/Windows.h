@@ -357,6 +357,10 @@ namespace OpenRCT2::Ui::Windows
     // TitleExit
     WindowBase* TitleExitOpen();
     WindowBase* TouchToolbarOpen();
+    WindowBase* TouchToolbarTabOpen();
+    void TouchToolbarRaise();
+    void TouchToolbarMinimize();
+    void TouchToolbarRestore();
     void TouchGhostConfirmSync(const std::optional<ScreenCoordsXY>& ghostPos);
     // True when the footpath "construct on land" tool should use touch draw-a-line strokes.
     bool WindowFootpathTouchStrokeEligible();

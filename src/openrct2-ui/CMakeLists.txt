@@ -50,6 +50,11 @@ endif ()
 # Outputs
 add_executable(openrct2 ${OPENRCT2_UI_SOURCES} ${OPENRCT2_UI_MM_SOURCES})
 add_executable(OpenRCT2::openrct2 ALIAS openrct2)
+if (WIN32)
+    # Embed the Windows icon and version resource (MinGW does not pick this up otherwise).
+    target_sources(openrct2 PRIVATE "${ROOT_DIR}/resources/OpenRCT2.rc")
+    set(CMAKE_RC_FLAGS "${CMAKE_RC_FLAGS} -I ${ROOT_DIR}/resources")
+endif ()
 
 SET_CHECK_CXX_FLAGS(openrct2)
 ipo_set_target_properties(openrct2)
