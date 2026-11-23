@@ -1185,12 +1185,12 @@ private:
             flags |= SDL_WINDOW_OPENGL;
         }
 
-        _window = SDL_CreateWindow(OPENRCT2_NAME, windowPos.x, windowPos.y, width, height, flags);
+        _window = SDL_CreateWindow(RCT_TOUCH_WINDOW_TITLE, windowPos.x, windowPos.y, width, height, flags);
         if (_window == nullptr)
         {
             const char* error = SDL_GetError();
             std::string errorMessage = String::stdFormat(
-                "SDL_CreateWindow(" OPENRCT2_NAME ", %d, %d, %d, %d, %d) failed: %s", windowPos.x, windowPos.y, width, height,
+                "SDL_CreateWindow(" RCT_TOUCH_WINDOW_TITLE ", %d, %d, %d, %d, %d) failed: %s", windowPos.x, windowPos.y, width, height,
                 flags, error);
             SDLException::Throw(errorMessage.c_str());
         }
