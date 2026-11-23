@@ -206,6 +206,9 @@ namespace OpenRCT2::Ui::Windows
     static ScreenCoordsXY _trackPlaceShiftStart;
     static int32_t _trackPlaceShiftZ;
     static int32_t _trackPlaceZ;
+    // Touch ghost Up/Down only. 0 means stock auto height. Never leaks into
+    // the stock shift-raise state used by mouse placement.
+    static int32_t _touchTrackPlaceHeightOffset = 0;
     static money64 _trackPlaceCost;
     static StringId _trackPlaceErrorMessage;
     static bool _autoRotatingShop;
@@ -292,6 +295,7 @@ namespace OpenRCT2::Ui::Windows
             _autoRotatingShop = true;
             _trackPlaceCtrlState = false;
             _trackPlaceShiftState = false;
+            _touchTrackPlaceHeightOffset = 0;
             _alternateClick = false;
 
             UpdateTrackPieceWidgets();
@@ -299,6 +303,7 @@ namespace OpenRCT2::Ui::Windows
 
         void onClose() override
         {
+            _touchTrackPlaceHeightOffset = 0;
             RideConstructionInvalidateCurrentTrack();
             ViewportSetVisibility(ViewportVisibility::standard);
 
@@ -3121,6 +3126,23 @@ namespace OpenRCT2::Ui::Windows
             _trackPlaceZ = std::max<int32_t>(mapZ, 16);
         }
 
+        if (_touchTrackPlaceHeightOffset != 0)
+        {
+            if (_trackPlaceZ == 0)
+            {
+                auto surfaceElement = MapGetSurfaceElementAt(mapCoords);
+                if (surfaceElement != nullptr)
+                {
+                    _trackPlaceZ = std::max<int32_t>(floor2(surfaceElement->getBaseZ(), 16), 16);
+                }
+            }
+            if (_trackPlaceZ != 0)
+            {
+                _trackPlaceZ = std::clamp(
+                    _trackPlaceZ + _touchTrackPlaceHeightOffset, 16, static_cast<int32_t>(kMaximumTrackHeight));
+            }
+        }
+
         if (mapCoords.x == kLocationNull)
             return std::nullopt;
 
@@ -3693,7 +3715,6 @@ namespace OpenRCT2::Ui::Windows
                     if (errorText == STR_NOT_ENOUGH_CASH_REQUIRES || errorText == STR_CAN_ONLY_BUILD_THIS_UNDERWATER
                         || errorText == STR_CAN_ONLY_BUILD_THIS_ON_WATER || errorText == STR_RIDE_CANT_BUILD_THIS_UNDERWATER
                         || errorText == STR_CAN_ONLY_BUILD_THIS_ABOVE_GROUND || errorText == STR_TOO_HIGH_FOR_SUPPORTS
-                        || errorText == STR_INVALID_HEIGHT
                         || zAttempts == (numAttempts - 1) || z < 0)
                     {
                         Audio::Play(Audio::SoundId::error, 0, state->position.x);
@@ -3746,7 +3767,6 @@ namespace OpenRCT2::Ui::Windows
                 if (errorText == STR_NOT_ENOUGH_CASH_REQUIRES || errorText == STR_CAN_ONLY_BUILD_THIS_UNDERWATER
                     || errorText == STR_CAN_ONLY_BUILD_THIS_ON_WATER || errorText == STR_CAN_ONLY_BUILD_THIS_ABOVE_GROUND
                     || errorText == STR_TOO_HIGH_FOR_SUPPORTS || errorText == STR_TOO_HIGH
-                    || errorText == STR_INVALID_HEIGHT
                     || errorText == STR_LOCAL_AUTHORITY_WONT_ALLOW_CONSTRUCTION_ABOVE_TREE_HEIGHT
                     || zAttempts == (numAttempts - 1) || z < 0)
                 {
@@ -3778,6 +3798,7 @@ namespace OpenRCT2::Ui::Windows
             }
             else
             {
+                _touchTrackPlaceHeightOffset = 0;
                 break;
             }
         }
@@ -5108,6 +5129,11 @@ namespace OpenRCT2::Ui::Windows
         return WIDX_CLOSE;
     }
 
+    void WindowRideConstructionTouchResetHeightOffset()
+    {
+        _touchTrackPlaceHeightOffset = 0;
+    }
+
     void WindowRideConstructionTouchNudgeHeight(int32_t steps)
     {
         if (steps == 0)
@@ -5115,16 +5141,11 @@ namespace OpenRCT2::Ui::Windows
         if (GetWindowManager()->FindByClass(WindowClass::rideConstruction) == nullptr)
             return;
 
-        if (!_trackPlaceShiftState)
-        {
-            _trackPlaceShiftState = true;
-            _trackPlaceShiftStart = {};
-            _trackPlaceShiftZ = 0;
-        }
-        _trackPlaceShiftZ += steps * kCoordsZStep;
-        // Stock shift-raising snaps to 8 units; clamp to a legal range.
-        _trackPlaceShiftZ = floor2(_trackPlaceShiftZ, 8);
-        _trackPlaceShiftZ = std::clamp(_trackPlaceShiftZ, -static_cast<int32_t>(kMaximumTrackHeight), static_cast<int32_t>(kMaximumTrackHeight));
+        _touchTrackPlaceHeightOffset += steps * kCoordsZStep;
+        _touchTrackPlaceHeightOffset = floor2(_touchTrackPlaceHeightOffset, 8);
+        _touchTrackPlaceHeightOffset = std::clamp(
+            _touchTrackPlaceHeightOffset, -static_cast<int32_t>(kMaximumTrackHeight),
+            static_cast<int32_t>(kMaximumTrackHeight));
         _previousTrackPiece = {};
         WindowRideConstructionUpdateActiveElements();
     }

@@ -727,6 +727,7 @@ namespace OpenRCT2
     void InputTouchGhostDiscard()
     {
         TouchGhostReset();
+        WindowRideConstructionTouchResetHeightOffset();
     }
 
     void InputTouchGhostNudgeHeight(int32_t steps)

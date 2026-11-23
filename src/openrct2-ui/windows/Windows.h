@@ -380,6 +380,7 @@ namespace OpenRCT2::Ui::Windows
     };
 
     void WindowRideConstructionTouchNudgeHeight(int32_t steps);
+    void WindowRideConstructionTouchResetHeightOffset();
     void TouchGhostConfirmSync(const std::optional<ScreenCoordsXY>& ghostPos);
     // True when the footpath "construct on land" tool should use touch draw-a-line strokes.
     bool WindowFootpathTouchStrokeEligible();
