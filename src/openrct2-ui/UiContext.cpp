@@ -704,10 +704,14 @@ public:
                     break;
                 case SDL_MOUSEBUTTONDOWN:
                 {
-                    if (e.button.which == SDL_TOUCH_MOUSEID
-                        || (gTouchLastFingerTick != 0 && SDL_GetTicks() - gTouchLastFingerTick < 500))
                     {
-                        break;
+                        const bool drop = e.button.which == SDL_TOUCH_MOUSEID
+                            || (gTouchLastFingerTick != 0 && SDL_GetTicks() - gTouchLastFingerTick < 500);
+                        TouchDebugLog("MOUSEDOWN which=%u%s button=%d clicks=%d xy=%d,%d ts=%u %s", static_cast<unsigned>(e.button.which),
+                            e.button.which == SDL_TOUCH_MOUSEID ? "(TOUCH_MOUSEID)" : "", e.button.button, e.button.clicks,
+                            e.button.x, e.button.y, e.button.timestamp, drop ? "DROPPED" : "USED");
+                        if (drop)
+                            break;
                     }
                     ScreenCoordsXY mousePos = { static_cast<int32_t>(e.button.x / Config::Get().general.windowScale),
                                                 static_cast<int32_t>(e.button.y / Config::Get().general.windowScale) };
@@ -741,10 +745,14 @@ public:
                 }
                 case SDL_MOUSEBUTTONUP:
                 {
-                    if (e.button.which == SDL_TOUCH_MOUSEID
-                        || (gTouchLastFingerTick != 0 && SDL_GetTicks() - gTouchLastFingerTick < 500))
                     {
-                        break;
+                        const bool drop = e.button.which == SDL_TOUCH_MOUSEID
+                            || (gTouchLastFingerTick != 0 && SDL_GetTicks() - gTouchLastFingerTick < 500);
+                        TouchDebugLog("MOUSEUP which=%u%s button=%d clicks=%d xy=%d,%d ts=%u %s", static_cast<unsigned>(e.button.which),
+                            e.button.which == SDL_TOUCH_MOUSEID ? "(TOUCH_MOUSEID)" : "", e.button.button, e.button.clicks,
+                            e.button.x, e.button.y, e.button.timestamp, drop ? "DROPPED" : "USED");
+                        if (drop)
+                            break;
                     }
                     ScreenCoordsXY mousePos = { static_cast<int32_t>(e.button.x / Config::Get().general.windowScale),
                                                 static_cast<int32_t>(e.button.y / Config::Get().general.windowScale) };
@@ -803,6 +811,7 @@ public:
                     ScreenCoordsXY fingerPos = { static_cast<int32_t>(e.tfinger.x * _width),
                                                  static_cast<int32_t>(e.tfinger.y * _height) };
                     TouchFingerAdd(e.tfinger.fingerId);
+                    TouchDebugLog("FINGERDOWN touch=%lld finger=%lld xy=%d,%d ts=%u fingers=%d", static_cast<long long>(e.tfinger.touchId), static_cast<long long>(e.tfinger.fingerId), fingerPos.x, fingerPos.y, e.tfinger.timestamp, static_cast<int>(_activeTouchFingers.size()));
                     gTouchLastFingerTick = std::max<uint32_t>(1, SDL_GetTicks());
                     _cursorState.touch = true;
                     if (!gTouchInputUsed)
@@ -869,6 +878,7 @@ public:
                     ScreenCoordsXY fingerPos = { static_cast<int32_t>(e.tfinger.x * _width),
                                                  static_cast<int32_t>(e.tfinger.y * _height) };
                     TouchFingerRemove(e.tfinger.fingerId);
+                    TouchDebugLog("FINGERUP touch=%lld finger=%lld xy=%d,%d ts=%u", static_cast<long long>(e.tfinger.touchId), static_cast<long long>(e.tfinger.fingerId), fingerPos.x, fingerPos.y, e.tfinger.timestamp);
                     gTouchLastFingerTick = std::max<uint32_t>(1, SDL_GetTicks());
                     _cursorState.touch = true;
 

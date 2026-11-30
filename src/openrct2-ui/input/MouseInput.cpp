@@ -10,6 +10,8 @@
 #include "MouseInput.h"
 
 #include <SDL.h>
+#include <cstdarg>
+#include <cstdio>
 
 #include <algorithm>
 #include <cassert>
@@ -125,6 +127,33 @@ namespace OpenRCT2
     bool gTouchOneShotRightClick = false;
     bool gTouchKeepWindows = false;
 
+    void TouchDebugLog(const char* fmt, ...)
+    {
+        static FILE* fp = nullptr;
+        static bool tried = false;
+        if (!tried)
+        {
+            tried = true;
+            char* base = SDL_GetBasePath();
+            std::string path = base != nullptr ? std::string(base) : std::string();
+            if (base != nullptr)
+                SDL_free(base);
+            path += "rct-touch-input.log";
+            fp = std::fopen(path.c_str(), "w");
+            if (fp != nullptr)
+                std::fprintf(fp, "RCT Touch r25 debug input log\n");
+        }
+        if (fp == nullptr)
+            return;
+        std::fprintf(fp, "[%8u] ", static_cast<unsigned>(SDL_GetTicks()));
+        va_list args;
+        va_start(args, fmt);
+        std::vfprintf(fp, fmt, args);
+        va_end(args);
+        std::fputc('\n', fp);
+        std::fflush(fp);
+    }
+
     // One tap = one click: Windows can report the same touch twice (touch + pen/mouse
     // emulation), which opened the same ride window several times. Drop a repeat map
     // click at (nearly) the same spot within a short window.
@@ -136,8 +165,10 @@ namespace OpenRCT2
         if (lastTick != 0 && now - lastTick < 400 && std::abs(coords.x - lastCoords.x) <= 16
             && std::abs(coords.y - lastCoords.y) <= 16)
         {
+            TouchDebugLog("MAPCLICK dropped (repeat) at %d,%d", coords.x, coords.y);
             return;
         }
+        TouchDebugLog("MAPCLICK accepted at %d,%d", coords.x, coords.y);
         lastTick = now;
         lastCoords = coords;
         ViewportInteractionLeftClick(coords);

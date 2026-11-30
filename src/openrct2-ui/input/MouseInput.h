@@ -61,6 +61,8 @@ namespace OpenRCT2
     extern bool gTouchRightClickMode;
     // Keep toggle: new windows do not auto-close the ones already open (same as holding Shift).
     extern bool gTouchKeepWindows;
+    // Diagnostic log (rct-touch-input.log next to the exe).
+    void TouchDebugLog(const char* fmt, ...);
     extern bool gTouchOneShotRightClick;
 
     void InputScrollViewport(const ScreenCoordsXY& screenCoords);

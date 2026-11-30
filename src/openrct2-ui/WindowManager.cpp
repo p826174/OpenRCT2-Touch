@@ -11,6 +11,9 @@
 
 #include <vector>
 #include <SDL.h>
+#include <openrct2/drawing/Drawing.Screen.h>
+
+extern "C" char __ImageBase;
 
 #include "interface/Chat.h"
 #include "interface/FileBrowser.h"
@@ -1012,6 +1015,8 @@ public:
             return;
         if (!w.canBeResized())
             return;
+        // Mark the pre-scale area dirty too, so nothing of the small window is left behind.
+        w.invalidate();
 
         const int32_t screenW = ContextGetWidth();
         const int32_t screenH = ContextGetHeight();
@@ -1095,12 +1100,16 @@ public:
         std::unique_ptr<WindowBase>&& wp, WindowClass cls, ScreenCoordsXY pos, ScreenSize windowSize,
         WindowFlags flags) override
     {
-        // One window per ride/stall: if this ride's window is already open, bring it
-        // to the front instead of opening a duplicate.
-        if (cls == WindowClass::ride)
+        TouchDebugLog("CREATE request class=%d number=%d pos=%d,%d size=%dx%d caller=+0x%llx open=[%s]", static_cast<int>(cls),
+            static_cast<int>(wp->number), pos.x, pos.y, windowSize.width, windowSize.height,
+            static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(__builtin_return_address(0)) - reinterpret_cast<uintptr_t>(&__ImageBase)),
+            TouchDebugWindowList().c_str());
+        // Hard guard: never two windows with the same class + number. Bring the open one forward.
+        if (!TouchWindowIsProtected(cls, flags) && (cls == WindowClass::ride || wp->number != 0))
         {
             if (auto* existing = FindByNumber(cls, wp->number); existing != nullptr)
             {
+                TouchDebugLog("CREATE deduped -> existing window brought to front");
                 existing->flash();
                 existing->invalidate();
                 return BringToFront(*existing);
@@ -1206,9 +1215,16 @@ public:
                 // Don't raise the toolbar from overlay/error creates: that re-enters
                 // these hooks when a failed placement shows an error.
                 if (!TouchWindowIsChrome(created->classification))
+                {
                     TouchToolbarRaise();
+                    // Full redraw so no stale copy of a moved/resized window is left on screen.
+                    OpenRCT2::Drawing::GfxInvalidateScreen();
+                }
             }
         }
+        TouchDebugLog("CREATE done class=%d number=%d at %d,%d %dx%d open=[%s]", static_cast<int>(created->classification),
+            static_cast<int>(created->number), created->windowPos.x, created->windowPos.y, created->width, created->height,
+            TouchDebugWindowList().c_str());
         return created;
     }
 
@@ -1218,6 +1234,7 @@ public:
      */
     void Close(WindowBase& w) override
     {
+        TouchDebugLog("CLOSE class=%d number=%d", static_cast<int>(w.classification), static_cast<int>(w.number));
         if (!w.canClose())
         {
             // Something's preventing this window from closing -- bail out early

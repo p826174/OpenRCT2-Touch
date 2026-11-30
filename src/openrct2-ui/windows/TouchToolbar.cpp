@@ -9,7 +9,9 @@
 
 // Floating window with large finger-sized buttons for actions that are awkward on a touchscreen.
 
+#include <SDL.h>
 #include <algorithm>
+#include <string>
 #include <openrct2-ui/UiContext.h>
 #include <openrct2-ui/input/MouseInput.h>
 #include <openrct2-ui/input/ShortcutIds.h>
@@ -35,6 +37,7 @@
 #include <openrct2/localisation/StringIds.h>
 #include <openrct2/ride/Ride.h>
 #include <openrct2/drawing/Drawing.h>
+#include <openrct2/drawing/Drawing.Screen.h>
 #include <openrct2/drawing/Drawing.Sprite.h>
 #include <openrct2/drawing/G1Element.h>
 #include <openrct2/drawing/ColourMap.h>
@@ -50,7 +53,7 @@ namespace OpenRCT2::Ui::Windows
     // Use the enlarged title height so resizeFrame() does not have to grow the caption
     // and squash widget index 2 (it treats that slot as the close button).
     static constexpr int32_t kCaptionHeight = kTitleHeightLarge;
-    static constexpr ScreenSize kWindowSize = { kGap + 3 * (kButtonSize + kGap), kCaptionHeight + kGap + 5 * (kButtonSize + kGap) };
+    static constexpr ScreenSize kWindowSize = { kGap + 3 * (kButtonSize + kGap), kCaptionHeight + kGap + 4 * (kButtonSize + kGap) };
 
     enum TouchToolbarWidgetIdx : WidgetIndex
     {
@@ -70,7 +73,6 @@ namespace OpenRCT2::Ui::Windows
         WIDX_SPEED,
         WIDX_CLOSE_ALL,
         WIDX_MINIMIZE,
-        WIDX_KEEP,
     };
 
     static constexpr ScreenCoordsXY ButtonPos(int32_t col, int32_t row)
@@ -94,8 +96,7 @@ namespace OpenRCT2::Ui::Windows
         makeWidget(ButtonPos(0, 3), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary), // pause
         makeWidget(ButtonPos(1, 3), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary), // speed
         makeWidget(ButtonPos(2, 3), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary), // close all
-        makeWidget({ 0, 0 }, { kCaptionHeight - 2, kCaptionHeight - 2 }, WidgetType::button, WindowColour::secondary), // minimize
-        makeWidget(ButtonPos(0, 4), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary)); // keep
+        makeWidget({ 0, 0 }, { kCaptionHeight - 2, kCaptionHeight - 2 }, WidgetType::button, WindowColour::secondary)); // minimize
 
     static void RunShortcut(std::string_view id)
     {
@@ -234,9 +235,6 @@ namespace OpenRCT2::Ui::Windows
                 case WIDX_RIGHT_CLICK:
                     gTouchRightClickMode = !gTouchRightClickMode;
                     break;
-                case WIDX_KEEP:
-                    gTouchKeepWindows = !gTouchKeepWindows;
-                    break;
                 case WIDX_PAUSE:
                     RunShortcut(ShortcutId::kInterfacePause);
                     break;
@@ -335,7 +333,6 @@ namespace OpenRCT2::Ui::Windows
             widgets[WIDX_CAPTION].right = static_cast<int16_t>(widgets[WIDX_MINIMIZE].left - 1);
 
             setWidgetPressed(WIDX_RIGHT_CLICK, gTouchRightClickMode);
-            setWidgetPressed(WIDX_KEEP, gTouchKeepWindows);
             setWidgetPressed(WIDX_PAUSE, GameIsPaused());
             const bool ghostParked = InputTouchGhostParkedPos().has_value();
             setWidgetDisabled(WIDX_CONFIRM, !ghostParked);
@@ -387,7 +384,6 @@ namespace OpenRCT2::Ui::Windows
             DrawIcon(rt, WIDX_SPEED, SPR_G2_FASTFORWARD, speedLabel);
             DrawIcon(rt, WIDX_CLOSE_ALL, kImageIndexUndefined, "Close all");
             DrawIcon(rt, WIDX_MINIMIZE, kImageIndexUndefined, "_");
-            DrawIcon(rt, WIDX_KEEP, kImageIndexUndefined, gTouchKeepWindows ? "Keep ON" : "Keep");
             if (auto* ride = TouchToolbarCurrentRide(); ride != nullptr)
                 DrawIcon(rt, WIDX_RIDE_FLAG, TouchToolbarFlagSprite(ride->status), TouchToolbarFlagLabel(ride->status));
             else
@@ -789,27 +785,43 @@ namespace OpenRCT2::Ui::Windows
             { WindowFlag::stickToFront, WindowFlag::noTitleBar, WindowFlag::noAutoClose });
     }
 
+    std::string TouchDebugWindowList()
+    {
+        std::string out;
+        for (auto& w : gWindowList)
+        {
+            if (w->flags.has(WindowFlag::dead))
+                continue;
+            if (!out.empty())
+                out += ' ';
+            out += std::to_string(static_cast<int>(w->classification)) + ":" + std::to_string(static_cast<int>(w->number));
+        }
+        return out;
+    }
+
     // ---------------------------------------------------------------------------------
-    // Quick menu: one finger-sized corner button that unfolds into
-    // Pause / Speed / Save / Close all / Keep. Tap it again to fold.
+    // Quick menu: a stopwatch button (drag it to move the menu, tap it to fold/unfold)
+    // plus Pause / 1x / 2x / 3x / 4x.
     static constexpr int32_t kQmButton = 56;
     static constexpr int32_t kQmGap = 2;
     static constexpr int32_t kQmCount = 6;
     static constexpr ScreenSize kQmFoldedSize = { kQmGap * 2 + kQmButton, kQmGap * 2 + kQmButton };
     static constexpr ScreenSize kQmOpenSize = { kQmGap + kQmCount * (kQmButton + kQmGap), kQmGap * 2 + kQmButton };
     static bool _quickMenuExpanded = false;
+    static bool _quickMenuHasPos = false;
+    static ScreenCoordsXY _quickMenuPos{};
 
     enum TouchQuickMenuWidgetIdx : WidgetIndex
     {
         WQ_BACKGROUND,
         WQ_EMPTY,
         WQ_CLOSE, // placeholder (index 2 is treated as the close box)
-        WQ_MENU,
+        WQ_MENU,  // caption type: drag moves the window, a still tap toggles
         WQ_PAUSE,
-        WQ_SPEED,
-        WQ_SAVE,
-        WQ_CLOSE_ALL,
-        WQ_KEEP,
+        WQ_SPEED1,
+        WQ_SPEED2,
+        WQ_SPEED3,
+        WQ_SPEED4,
     };
 
     static constexpr ScreenCoordsXY QmPos(int32_t i)
@@ -821,7 +833,7 @@ namespace OpenRCT2::Ui::Windows
         makeWidget({ 0, 0 }, kQmOpenSize, WidgetType::frame, WindowColour::primary),
         makeWidget({ 0, 0 }, { 0, 0 }, WidgetType::empty, WindowColour::primary),
         makeWidget({ 0, 0 }, { 0, 0 }, WidgetType::empty, WindowColour::primary),
-        makeWidget(QmPos(0), { kQmButton, kQmButton }, WidgetType::button, WindowColour::secondary),
+        makeWidget(QmPos(0), { kQmButton, kQmButton }, WidgetType::caption, WindowColour::secondary),
         makeWidget(QmPos(1), { kQmButton, kQmButton }, WidgetType::button, WindowColour::secondary),
         makeWidget(QmPos(2), { kQmButton, kQmButton }, WidgetType::button, WindowColour::secondary),
         makeWidget(QmPos(3), { kQmButton, kQmButton }, WidgetType::button, WindowColour::secondary),
@@ -830,6 +842,10 @@ namespace OpenRCT2::Ui::Windows
 
     class TouchQuickMenuWindow final : public Window
     {
+        ScreenCoordsXY _restPos{};
+        uint32_t _lastListLog = 0;
+        std::string _lastList;
+
         void ApplyLayout()
         {
             invalidate();
@@ -840,9 +856,15 @@ namespace OpenRCT2::Ui::Windows
             minHeight = maxHeight = height;
             widgets[WQ_BACKGROUND].right = static_cast<int16_t>(width - 1);
             widgets[WQ_BACKGROUND].bottom = static_cast<int16_t>(height - 1);
-            for (WidgetIndex i = WQ_PAUSE; i <= WQ_KEEP; i++)
+            for (WidgetIndex i = WQ_PAUSE; i <= WQ_SPEED4; i++)
                 widgets[i].type = _quickMenuExpanded ? WidgetType::button : WidgetType::empty;
-            invalidate();
+            const int32_t screenW = ContextGetWidth();
+            if (windowPos.x + width > screenW)
+                windowPos.x = std::max(0, screenW - width);
+            _restPos = windowPos;
+            _quickMenuPos = windowPos;
+            _quickMenuHasPos = true;
+            OpenRCT2::Drawing::GfxInvalidateScreen();
         }
 
     public:
@@ -857,48 +879,50 @@ namespace OpenRCT2::Ui::Windows
         void onUpdate() override
         {
             invalidate();
+            const uint32_t now = SDL_GetTicks();
+            if (now - _lastListLog > 1000)
+            {
+                _lastListLog = now;
+                auto list = TouchDebugWindowList();
+                if (list != _lastList)
+                {
+                    _lastList = list;
+                    TouchDebugLog("WINDOWS open=[%s]", list.c_str());
+                }
+            }
+        }
+
+        void onMoved(const ScreenCoordsXY&) override
+        {
+            if (std::abs(windowPos.x - _restPos.x) <= 8 && std::abs(windowPos.y - _restPos.y) <= 8)
+            {
+                windowPos = _restPos;
+                _quickMenuExpanded = !_quickMenuExpanded;
+            }
+            ApplyLayout();
         }
 
         void onMouseUp(WidgetIndex widgetIndex) override
         {
-            switch (widgetIndex)
+            if (widgetIndex == WQ_PAUSE)
             {
-                case WQ_MENU:
-                    _quickMenuExpanded = !_quickMenuExpanded;
-                    ApplyLayout();
-                    return;
-                case WQ_PAUSE:
+                RunShortcut(ShortcutId::kInterfacePause);
+            }
+            else if (widgetIndex >= WQ_SPEED1 && widgetIndex <= WQ_SPEED4)
+            {
+                if (GameIsPaused())
                     RunShortcut(ShortcutId::kInterfacePause);
-                    break;
-                case WQ_SPEED:
-                    if (gGameSpeed >= 4)
-                    {
-                        auto setSpeedAction = GameActions::GameSetSpeedAction(1);
-                        GameActions::Execute(&setSpeedAction, getGameState());
-                    }
-                    else
-                    {
-                        RunShortcut(ShortcutId::kInterfaceIncreaseSpeed);
-                    }
-                    break;
-                case WQ_SAVE:
-                    RunShortcut(ShortcutId::kInterfaceSaveGame);
-                    break;
-                case WQ_CLOSE_ALL:
-                    RunShortcut(ShortcutId::kInterfaceCloseAll);
-                    break;
-                case WQ_KEEP:
-                    gTouchKeepWindows = !gTouchKeepWindows;
-                    break;
+                auto setSpeedAction = GameActions::GameSetSpeedAction(static_cast<int32_t>(widgetIndex - WQ_SPEED1 + 1));
+                GameActions::Execute(&setSpeedAction, getGameState());
             }
             invalidate();
         }
 
         void onPrepareDraw() override
         {
-            setWidgetPressed(WQ_MENU, _quickMenuExpanded);
             setWidgetPressed(WQ_PAUSE, GameIsPaused());
-            setWidgetPressed(WQ_KEEP, gTouchKeepWindows);
+            for (WidgetIndex i = WQ_SPEED1; i <= WQ_SPEED4; i++)
+                setWidgetPressed(i, !GameIsPaused() && gGameSpeed == static_cast<int32_t>(i - WQ_SPEED1 + 1));
         }
 
         void Label(Drawing::RenderTarget& rt, WidgetIndex idx, const char* text)
@@ -914,27 +938,26 @@ namespace OpenRCT2::Ui::Windows
         void onDraw(Drawing::RenderTarget& rt) override
         {
             drawWidgets(rt);
-            // Menu glyph: three bars (the game font has no hamburger character).
             {
+                // Stopwatch icon on the drag/toggle button.
                 const auto& widget = widgets[WQ_MENU];
                 const ScreenCoordsXY tl = windowPos + ScreenCoordsXY{ widget.left, widget.top };
-                const int32_t x0 = tl.x + 14;
-                const int32_t x1 = tl.x + widget.width() - 14;
-                for (int32_t i = 0; i < 3; i++)
+                const auto img = ImageId(SPR_TAB_TIMER_0);
+                const auto* g1 = GfxGetG1Element(img);
+                if (g1 != nullptr)
                 {
-                    const int32_t y = tl.y + 16 + i * 10;
-                    Drawing::Rectangle::fill(rt, { { x0, y }, { x1, y + 3 } }, getColourMap(colours[1].colour).darkest);
+                    const ScreenCoordsXY p = { tl.x + widget.width() / 2 - g1->width / 2 - g1->xOffset,
+                                               tl.y + widget.height() / 2 - g1->height / 2 - g1->yOffset };
+                    GfxDrawSprite(rt, img, p);
                 }
             }
             if (!_quickMenuExpanded)
                 return;
             Label(rt, WQ_PAUSE, GameIsPaused() ? "Paused" : "Pause");
-            char speedLabel[16];
-            snprintf(speedLabel, sizeof(speedLabel), "Speed %d", static_cast<int>(gGameSpeed));
-            Label(rt, WQ_SPEED, speedLabel);
-            Label(rt, WQ_SAVE, "Save");
-            Label(rt, WQ_CLOSE_ALL, "Close");
-            Label(rt, WQ_KEEP, gTouchKeepWindows ? "Keep ON" : "Keep");
+            Label(rt, WQ_SPEED1, "1x");
+            Label(rt, WQ_SPEED2, "2x");
+            Label(rt, WQ_SPEED3, "3x");
+            Label(rt, WQ_SPEED4, "4x");
         }
     };
 
@@ -951,9 +974,15 @@ namespace OpenRCT2::Ui::Windows
         if (auto* status = windowMgr->FindByClass(WindowClass::gameStatusBar);
             status != nullptr && !status->flags.has(WindowFlag::dead))
             bottom = std::min(bottom, static_cast<int32_t>(status->windowPos.y));
-        const int32_t y = std::max(static_cast<int32_t>(TopToolbarHeight()) + 1, bottom - kQmFoldedSize.height - 4);
+        int32_t x = 4;
+        int32_t y = std::max(static_cast<int32_t>(TopToolbarHeight()) + 1, bottom - kQmFoldedSize.height - 4);
+        if (_quickMenuHasPos)
+        {
+            x = _quickMenuPos.x;
+            y = _quickMenuPos.y;
+        }
         windowMgr->Create<TouchQuickMenuWindow>(
-            WindowClass::touchQuickMenu, ScreenCoordsXY(4, y), _quickMenuExpanded ? kQmOpenSize : kQmFoldedSize,
+            WindowClass::touchQuickMenu, ScreenCoordsXY(x, y), _quickMenuExpanded ? kQmOpenSize : kQmFoldedSize,
             { WindowFlag::stickToFront, WindowFlag::noTitleBar, WindowFlag::noAutoClose });
     }
 

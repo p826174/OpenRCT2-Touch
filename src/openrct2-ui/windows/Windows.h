@@ -359,6 +359,8 @@ namespace OpenRCT2::Ui::Windows
     WindowBase* TouchToolbarOpen();
     WindowBase* TouchToolbarTabOpen();
     void TouchToolbarRaise();
+    // Diagnostic: "class:number" list of open windows.
+    std::string TouchDebugWindowList();
     void TouchToolbarMinimize();
     void TouchToolbarRestore();
 
