@@ -10,6 +10,7 @@
 #include "WindowManager.h"
 
 #include <vector>
+#include <SDL.h>
 
 #include "interface/Chat.h"
 #include "interface/FileBrowser.h"
@@ -184,6 +185,7 @@ public:
             case WindowClass::touchToolbar:
                 return TouchToolbarOpen();
             case WindowClass::touchToolbarTab:
+            case WindowClass::touchQuickMenu:
                 return TouchToolbarTabOpen();
             case WindowClass::viewClipping:
                 return ViewClippingOpen();
@@ -921,6 +923,7 @@ public:
             case WindowClass::scenarioSelect:
             case WindowClass::touchToolbar:
             case WindowClass::touchToolbarTab:
+            case WindowClass::touchQuickMenu:
             case WindowClass::touchGhostConfirm:
             case WindowClass::touchTrackBar:
             case WindowClass::editorInventionListDrag:
@@ -934,6 +937,9 @@ public:
     void TouchSingleWindowCloseOthers(WindowClass incoming, WindowFlags incomingFlags)
     {
         if (!Config::Get().general.touchSingleWindow)
+            return;
+        // Keep toggle on, or Shift held while opening: leave the open windows alone.
+        if (gTouchKeepWindows || (SDL_GetModState() & KMOD_SHIFT) != 0)
             return;
         if (TouchWindowIsProtected(incoming, incomingFlags))
             return;
@@ -981,6 +987,7 @@ public:
             case WindowClass::progressWindow:
             case WindowClass::touchToolbar:
             case WindowClass::touchToolbarTab:
+            case WindowClass::touchQuickMenu:
             case WindowClass::touchGhostConfirm:
             case WindowClass::touchTrackBar:
             case WindowClass::titleMenu:
@@ -1088,6 +1095,18 @@ public:
         std::unique_ptr<WindowBase>&& wp, WindowClass cls, ScreenCoordsXY pos, ScreenSize windowSize,
         WindowFlags flags) override
     {
+        // One window per ride/stall: if this ride's window is already open, bring it
+        // to the front instead of opening a duplicate.
+        if (cls == WindowClass::ride)
+        {
+            if (auto* existing = FindByNumber(cls, wp->number); existing != nullptr)
+            {
+                existing->flash();
+                existing->invalidate();
+                return BringToFront(*existing);
+            }
+        }
+
         TouchSingleWindowCloseOthers(cls, flags);
 
 

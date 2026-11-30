@@ -69,6 +69,9 @@ using namespace OpenRCT2::Ui;
     #define KB_PRIMARY_MODIFIER KMOD_CTRL
 #endif
 
+// Last time a real finger went down/up; emulated mouse clicks right after it are duplicates.
+static uint32_t gTouchLastFingerTick = 0;
+
 class UiContext final : public IUiContext
 {
 private:
@@ -701,7 +704,8 @@ public:
                     break;
                 case SDL_MOUSEBUTTONDOWN:
                 {
-                    if (e.button.which == SDL_TOUCH_MOUSEID)
+                    if (e.button.which == SDL_TOUCH_MOUSEID
+                        || (gTouchLastFingerTick != 0 && SDL_GetTicks() - gTouchLastFingerTick < 500))
                     {
                         break;
                     }
@@ -737,7 +741,8 @@ public:
                 }
                 case SDL_MOUSEBUTTONUP:
                 {
-                    if (e.button.which == SDL_TOUCH_MOUSEID)
+                    if (e.button.which == SDL_TOUCH_MOUSEID
+                        || (gTouchLastFingerTick != 0 && SDL_GetTicks() - gTouchLastFingerTick < 500))
                     {
                         break;
                     }
@@ -798,6 +803,7 @@ public:
                     ScreenCoordsXY fingerPos = { static_cast<int32_t>(e.tfinger.x * _width),
                                                  static_cast<int32_t>(e.tfinger.y * _height) };
                     TouchFingerAdd(e.tfinger.fingerId);
+                    gTouchLastFingerTick = std::max<uint32_t>(1, SDL_GetTicks());
                     _cursorState.touch = true;
                     if (!gTouchInputUsed)
                     {
@@ -863,6 +869,7 @@ public:
                     ScreenCoordsXY fingerPos = { static_cast<int32_t>(e.tfinger.x * _width),
                                                  static_cast<int32_t>(e.tfinger.y * _height) };
                     TouchFingerRemove(e.tfinger.fingerId);
+                    gTouchLastFingerTick = std::max<uint32_t>(1, SDL_GetTicks());
                     _cursorState.touch = true;
 
                     _longPressPending = false;

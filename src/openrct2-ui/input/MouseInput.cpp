@@ -9,6 +9,8 @@
 
 #include "MouseInput.h"
 
+#include <SDL.h>
+
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -121,6 +123,25 @@ namespace OpenRCT2
     static void TouchGhostEndDrag();
     bool gTouchRightClickMode = false;
     bool gTouchOneShotRightClick = false;
+    bool gTouchKeepWindows = false;
+
+    // One tap = one click: Windows can report the same touch twice (touch + pen/mouse
+    // emulation), which opened the same ride window several times. Drop a repeat map
+    // click at (nearly) the same spot within a short window.
+    static void TouchDebouncedLeftClick(const ScreenCoordsXY& coords)
+    {
+        static uint32_t lastTick = 0;
+        static ScreenCoordsXY lastCoords{};
+        const uint32_t now = SDL_GetTicks();
+        if (lastTick != 0 && now - lastTick < 400 && std::abs(coords.x - lastCoords.x) <= 16
+            && std::abs(coords.y - lastCoords.y) <= 16)
+        {
+            return;
+        }
+        lastTick = now;
+        lastCoords = coords;
+        ViewportInteractionLeftClick(coords);
+    }
     static void InputScrollBegin(WindowBase& w, WidgetIndex widgetIndex, const ScreenCoordsXY& screenCoords);
     static void InputScrollContinue(WindowBase& w, WidgetIndex widgetIndex, const ScreenCoordsXY& screenCoords);
     static void InputScrollEnd();
@@ -534,7 +555,7 @@ namespace OpenRCT2
                             }
                             else if (!gInputFlags.has(InputFlag::leftMousePressed))
                             {
-                                ViewportInteractionLeftClick(TouchDragPanEligible(*w) ? _touchDownCoords : screenCoords);
+                                TouchDebouncedLeftClick(TouchDragPanEligible(*w) ? _touchDownCoords : screenCoords);
                             }
                         }
                         break;

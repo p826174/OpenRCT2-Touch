@@ -59,6 +59,8 @@ namespace OpenRCT2
     extern bool gTouchInputUsed;
     // When set, the next touch is delivered as a right click and the mode resets.
     extern bool gTouchRightClickMode;
+    // Keep toggle: new windows do not auto-close the ones already open (same as holding Shift).
+    extern bool gTouchKeepWindows;
     extern bool gTouchOneShotRightClick;
 
     void InputScrollViewport(const ScreenCoordsXY& screenCoords);

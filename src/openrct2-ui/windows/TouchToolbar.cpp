@@ -37,6 +37,8 @@
 #include <openrct2/drawing/Drawing.h>
 #include <openrct2/drawing/Drawing.Sprite.h>
 #include <openrct2/drawing/G1Element.h>
+#include <openrct2/drawing/ColourMap.h>
+#include <openrct2/drawing/Rectangle.h>
 #include <openrct2/drawing/Text.h>
 #include <openrct2/interface/ColourWithFlags.h>
 #include <openrct2/ui/WindowManager.h>
@@ -48,7 +50,7 @@ namespace OpenRCT2::Ui::Windows
     // Use the enlarged title height so resizeFrame() does not have to grow the caption
     // and squash widget index 2 (it treats that slot as the close button).
     static constexpr int32_t kCaptionHeight = kTitleHeightLarge;
-    static constexpr ScreenSize kWindowSize = { kGap + 3 * (kButtonSize + kGap), kCaptionHeight + kGap + 4 * (kButtonSize + kGap) };
+    static constexpr ScreenSize kWindowSize = { kGap + 3 * (kButtonSize + kGap), kCaptionHeight + kGap + 5 * (kButtonSize + kGap) };
 
     enum TouchToolbarWidgetIdx : WidgetIndex
     {
@@ -68,6 +70,7 @@ namespace OpenRCT2::Ui::Windows
         WIDX_SPEED,
         WIDX_CLOSE_ALL,
         WIDX_MINIMIZE,
+        WIDX_KEEP,
     };
 
     static constexpr ScreenCoordsXY ButtonPos(int32_t col, int32_t row)
@@ -91,7 +94,8 @@ namespace OpenRCT2::Ui::Windows
         makeWidget(ButtonPos(0, 3), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary), // pause
         makeWidget(ButtonPos(1, 3), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary), // speed
         makeWidget(ButtonPos(2, 3), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary), // close all
-        makeWidget({ 0, 0 }, { kCaptionHeight - 2, kCaptionHeight - 2 }, WidgetType::button, WindowColour::secondary)); // minimize
+        makeWidget({ 0, 0 }, { kCaptionHeight - 2, kCaptionHeight - 2 }, WidgetType::button, WindowColour::secondary), // minimize
+        makeWidget(ButtonPos(0, 4), { kButtonSize, kButtonSize }, WidgetType::button, WindowColour::secondary)); // keep
 
     static void RunShortcut(std::string_view id)
     {
@@ -230,6 +234,9 @@ namespace OpenRCT2::Ui::Windows
                 case WIDX_RIGHT_CLICK:
                     gTouchRightClickMode = !gTouchRightClickMode;
                     break;
+                case WIDX_KEEP:
+                    gTouchKeepWindows = !gTouchKeepWindows;
+                    break;
                 case WIDX_PAUSE:
                     RunShortcut(ShortcutId::kInterfacePause);
                     break;
@@ -328,6 +335,7 @@ namespace OpenRCT2::Ui::Windows
             widgets[WIDX_CAPTION].right = static_cast<int16_t>(widgets[WIDX_MINIMIZE].left - 1);
 
             setWidgetPressed(WIDX_RIGHT_CLICK, gTouchRightClickMode);
+            setWidgetPressed(WIDX_KEEP, gTouchKeepWindows);
             setWidgetPressed(WIDX_PAUSE, GameIsPaused());
             const bool ghostParked = InputTouchGhostParkedPos().has_value();
             setWidgetDisabled(WIDX_CONFIRM, !ghostParked);
@@ -379,6 +387,7 @@ namespace OpenRCT2::Ui::Windows
             DrawIcon(rt, WIDX_SPEED, SPR_G2_FASTFORWARD, speedLabel);
             DrawIcon(rt, WIDX_CLOSE_ALL, kImageIndexUndefined, "Close all");
             DrawIcon(rt, WIDX_MINIMIZE, kImageIndexUndefined, "_");
+            DrawIcon(rt, WIDX_KEEP, kImageIndexUndefined, gTouchKeepWindows ? "Keep ON" : "Keep");
             if (auto* ride = TouchToolbarCurrentRide(); ride != nullptr)
                 DrawIcon(rt, WIDX_RIDE_FLAG, TouchToolbarFlagSprite(ride->status), TouchToolbarFlagLabel(ride->status));
             else
@@ -744,7 +753,7 @@ namespace OpenRCT2::Ui::Windows
         TouchToolbarOpen();
     }
 
-    WindowBase* TouchToolbarOpen()
+    static WindowBase* TouchToolbarOpenInner()
     {
         if (gLegacyScene == LegacyScene::titleSequence)
             return nullptr;
@@ -778,5 +787,180 @@ namespace OpenRCT2::Ui::Windows
         return windowMgr->Create<TouchToolbarWindow>(
             WindowClass::touchToolbar, ScreenCoordsXY(x, y), kWindowSize,
             { WindowFlag::stickToFront, WindowFlag::noTitleBar, WindowFlag::noAutoClose });
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Quick menu: one finger-sized corner button that unfolds into
+    // Pause / Speed / Save / Close all / Keep. Tap it again to fold.
+    static constexpr int32_t kQmButton = 56;
+    static constexpr int32_t kQmGap = 2;
+    static constexpr int32_t kQmCount = 6;
+    static constexpr ScreenSize kQmFoldedSize = { kQmGap * 2 + kQmButton, kQmGap * 2 + kQmButton };
+    static constexpr ScreenSize kQmOpenSize = { kQmGap + kQmCount * (kQmButton + kQmGap), kQmGap * 2 + kQmButton };
+    static bool _quickMenuExpanded = false;
+
+    enum TouchQuickMenuWidgetIdx : WidgetIndex
+    {
+        WQ_BACKGROUND,
+        WQ_EMPTY,
+        WQ_CLOSE, // placeholder (index 2 is treated as the close box)
+        WQ_MENU,
+        WQ_PAUSE,
+        WQ_SPEED,
+        WQ_SAVE,
+        WQ_CLOSE_ALL,
+        WQ_KEEP,
+    };
+
+    static constexpr ScreenCoordsXY QmPos(int32_t i)
+    {
+        return { kQmGap + i * (kQmButton + kQmGap), kQmGap };
+    }
+
+    static constexpr auto _touchQuickMenuWidgets = makeWidgets(
+        makeWidget({ 0, 0 }, kQmOpenSize, WidgetType::frame, WindowColour::primary),
+        makeWidget({ 0, 0 }, { 0, 0 }, WidgetType::empty, WindowColour::primary),
+        makeWidget({ 0, 0 }, { 0, 0 }, WidgetType::empty, WindowColour::primary),
+        makeWidget(QmPos(0), { kQmButton, kQmButton }, WidgetType::button, WindowColour::secondary),
+        makeWidget(QmPos(1), { kQmButton, kQmButton }, WidgetType::button, WindowColour::secondary),
+        makeWidget(QmPos(2), { kQmButton, kQmButton }, WidgetType::button, WindowColour::secondary),
+        makeWidget(QmPos(3), { kQmButton, kQmButton }, WidgetType::button, WindowColour::secondary),
+        makeWidget(QmPos(4), { kQmButton, kQmButton }, WidgetType::button, WindowColour::secondary),
+        makeWidget(QmPos(5), { kQmButton, kQmButton }, WidgetType::button, WindowColour::secondary));
+
+    class TouchQuickMenuWindow final : public Window
+    {
+        void ApplyLayout()
+        {
+            invalidate();
+            const auto size = _quickMenuExpanded ? kQmOpenSize : kQmFoldedSize;
+            width = size.width;
+            height = size.height;
+            minWidth = maxWidth = width;
+            minHeight = maxHeight = height;
+            widgets[WQ_BACKGROUND].right = static_cast<int16_t>(width - 1);
+            widgets[WQ_BACKGROUND].bottom = static_cast<int16_t>(height - 1);
+            for (WidgetIndex i = WQ_PAUSE; i <= WQ_KEEP; i++)
+                widgets[i].type = _quickMenuExpanded ? WidgetType::button : WidgetType::empty;
+            invalidate();
+        }
+
+    public:
+        void onOpen() override
+        {
+            setWidgets(_touchQuickMenuWidgets);
+            for (uint8_t i = 0; i < 4; i++)
+                colours[i] = ThemeGetColour(WindowClass::topToolbar, i);
+            ApplyLayout();
+        }
+
+        void onUpdate() override
+        {
+            invalidate();
+        }
+
+        void onMouseUp(WidgetIndex widgetIndex) override
+        {
+            switch (widgetIndex)
+            {
+                case WQ_MENU:
+                    _quickMenuExpanded = !_quickMenuExpanded;
+                    ApplyLayout();
+                    return;
+                case WQ_PAUSE:
+                    RunShortcut(ShortcutId::kInterfacePause);
+                    break;
+                case WQ_SPEED:
+                    if (gGameSpeed >= 4)
+                    {
+                        auto setSpeedAction = GameActions::GameSetSpeedAction(1);
+                        GameActions::Execute(&setSpeedAction, getGameState());
+                    }
+                    else
+                    {
+                        RunShortcut(ShortcutId::kInterfaceIncreaseSpeed);
+                    }
+                    break;
+                case WQ_SAVE:
+                    RunShortcut(ShortcutId::kInterfaceSaveGame);
+                    break;
+                case WQ_CLOSE_ALL:
+                    RunShortcut(ShortcutId::kInterfaceCloseAll);
+                    break;
+                case WQ_KEEP:
+                    gTouchKeepWindows = !gTouchKeepWindows;
+                    break;
+            }
+            invalidate();
+        }
+
+        void onPrepareDraw() override
+        {
+            setWidgetPressed(WQ_MENU, _quickMenuExpanded);
+            setWidgetPressed(WQ_PAUSE, GameIsPaused());
+            setWidgetPressed(WQ_KEEP, gTouchKeepWindows);
+        }
+
+        void Label(Drawing::RenderTarget& rt, WidgetIndex idx, const char* text)
+        {
+            const auto& widget = widgets[idx];
+            const ScreenCoordsXY topLeft = windowPos + ScreenCoordsXY{ widget.left, widget.top };
+            TextPaint paint{ ColourWithFlags{ Drawing::Colour::white }.withFlag(ColourFlag::withOutline, true) };
+            paint.alignment = TextAlignment::centre;
+            paint.fontStyle = FontStyle::medium;
+            drawText(rt, { topLeft.x + widget.width() / 2, topLeft.y + widget.height() / 2 - 6 }, text, paint);
+        }
+
+        void onDraw(Drawing::RenderTarget& rt) override
+        {
+            drawWidgets(rt);
+            // Menu glyph: three bars (the game font has no hamburger character).
+            {
+                const auto& widget = widgets[WQ_MENU];
+                const ScreenCoordsXY tl = windowPos + ScreenCoordsXY{ widget.left, widget.top };
+                const int32_t x0 = tl.x + 14;
+                const int32_t x1 = tl.x + widget.width() - 14;
+                for (int32_t i = 0; i < 3; i++)
+                {
+                    const int32_t y = tl.y + 16 + i * 10;
+                    Drawing::Rectangle::fill(rt, { { x0, y }, { x1, y + 3 } }, getColourMap(colours[1].colour).darkest);
+                }
+            }
+            if (!_quickMenuExpanded)
+                return;
+            Label(rt, WQ_PAUSE, GameIsPaused() ? "Paused" : "Pause");
+            char speedLabel[16];
+            snprintf(speedLabel, sizeof(speedLabel), "Speed %d", static_cast<int>(gGameSpeed));
+            Label(rt, WQ_SPEED, speedLabel);
+            Label(rt, WQ_SAVE, "Save");
+            Label(rt, WQ_CLOSE_ALL, "Close");
+            Label(rt, WQ_KEEP, gTouchKeepWindows ? "Keep ON" : "Keep");
+        }
+    };
+
+    static void TouchQuickMenuEnsure()
+    {
+        if (gLegacyScene != LegacyScene::playing)
+            return;
+        auto* windowMgr = GetWindowManager();
+        if (auto* existing = windowMgr->FindByClass(WindowClass::touchQuickMenu);
+            existing != nullptr && !existing->flags.has(WindowFlag::dead))
+            return;
+        const int32_t screenHeight = ContextGetHeight();
+        int32_t bottom = screenHeight;
+        if (auto* status = windowMgr->FindByClass(WindowClass::gameStatusBar);
+            status != nullptr && !status->flags.has(WindowFlag::dead))
+            bottom = std::min(bottom, static_cast<int32_t>(status->windowPos.y));
+        const int32_t y = std::max(static_cast<int32_t>(TopToolbarHeight()) + 1, bottom - kQmFoldedSize.height - 4);
+        windowMgr->Create<TouchQuickMenuWindow>(
+            WindowClass::touchQuickMenu, ScreenCoordsXY(4, y), _quickMenuExpanded ? kQmOpenSize : kQmFoldedSize,
+            { WindowFlag::stickToFront, WindowFlag::noTitleBar, WindowFlag::noAutoClose });
+    }
+
+    WindowBase* TouchToolbarOpen()
+    {
+        auto* result = TouchToolbarOpenInner();
+        TouchQuickMenuEnsure();
+        return result;
     }
 } // namespace OpenRCT2::Ui::Windows
