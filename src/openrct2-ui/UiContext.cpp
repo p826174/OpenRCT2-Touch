@@ -833,8 +833,21 @@ public:
                     InputResetTouchPanForNewFinger();
                     _cursorState.position = fingerPos;
 
+                    // Double-tap = right click only on the map. On buttons (Up/Down, Rotate,
+                    // toolbars) every tap stays a normal click, so rapid tapping is not throttled.
+                    bool tapOnViewport = false;
+                    {
+                        auto* tapMgr = GetWindowManager();
+                        auto* tapHit = tapMgr->FindFromPoint(fingerPos);
+                        if (tapHit != nullptr)
+                        {
+                            const auto tapWidget = tapMgr->FindWidgetFromPoint(*tapHit, fingerPos);
+                            tapOnViewport = tapWidget != kWidgetIndexNull
+                                && tapHit->widgets[tapWidget].type == WidgetType::viewport;
+                        }
+                    }
                     _cursorState.touchIsDouble
-                        = (!_cursorState.touchIsDouble
+                        = (tapOnViewport && !_cursorState.touchIsDouble
                            && e.tfinger.timestamp - _cursorState.touchDownTimestamp < kTouchDoubleTimeout);
                     if (gTouchRightClickMode)
                     {

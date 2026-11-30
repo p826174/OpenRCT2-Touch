@@ -9,6 +9,7 @@
 
 #include "WindowManager.h"
 
+#include <algorithm>
 #include <vector>
 #include <SDL.h>
 #include <openrct2/drawing/Drawing.Screen.h>
@@ -937,10 +938,31 @@ public:
         }
     }
 
+    static inline int32_t _touchCreateDepth = 0;
+    static inline std::vector<WindowBase*> _touchClosing;
+    struct TouchCreateDepthGuard
+    {
+        TouchCreateDepthGuard()
+        {
+            _touchCreateDepth++;
+        }
+        ~TouchCreateDepthGuard()
+        {
+            _touchCreateDepth--;
+        }
+    };
+
     void TouchSingleWindowCloseOthers(WindowClass incoming, WindowFlags incomingFlags)
     {
         if (!Config::Get().general.touchSingleWindow)
             return;
+        // Never from inside another window's create/close: closing the stall builder opens the
+        // stall window, and closing the builder again from here re-opened it 9 times.
+        if (_touchCreateDepth > 1 || !_touchClosing.empty())
+        {
+            TouchDebugLog("CLOSE-OTHERS skipped (nested create/close)");
+            return;
+        }
         // Keep toggle on, or Shift held while opening: leave the open windows alone.
         if (gTouchKeepWindows || (SDL_GetModState() & KMOD_SHIFT) != 0)
             return;
@@ -956,6 +978,8 @@ public:
             if (w->flags.has(WindowFlag::dead))
                 continue;
             if (TouchWindowIsProtected(w->classification, w->flags))
+                continue;
+            if (std::find(_touchClosing.begin(), _touchClosing.end(), w.get()) != _touchClosing.end())
                 continue;
             toClose.push_back(w.get());
         }
@@ -1100,6 +1124,7 @@ public:
         std::unique_ptr<WindowBase>&& wp, WindowClass cls, ScreenCoordsXY pos, ScreenSize windowSize,
         WindowFlags flags) override
     {
+        TouchCreateDepthGuard createDepth;
         TouchDebugLog("CREATE request class=%d number=%d pos=%d,%d size=%dx%d caller=+0x%llx open=[%s]", static_cast<int>(cls),
             static_cast<int>(wp->number), pos.x, pos.y, windowSize.width, windowSize.height,
             static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(__builtin_return_address(0)) - reinterpret_cast<uintptr_t>(&__ImageBase)),
@@ -1235,6 +1260,22 @@ public:
     void Close(WindowBase& w) override
     {
         TouchDebugLog("CLOSE class=%d number=%d", static_cast<int>(w.classification), static_cast<int>(w.number));
+        if (std::find(_touchClosing.begin(), _touchClosing.end(), &w) != _touchClosing.end())
+        {
+            TouchDebugLog("CLOSE skipped (already closing)");
+            return;
+        }
+        _touchClosing.push_back(&w);
+        struct ClosingPop
+        {
+            WindowBase* p;
+            ~ClosingPop()
+            {
+                auto it = std::find(_touchClosing.begin(), _touchClosing.end(), p);
+                if (it != _touchClosing.end())
+                    _touchClosing.erase(it);
+            }
+        } closingPop{ &w };
         if (!w.canClose())
         {
             // Something's preventing this window from closing -- bail out early
