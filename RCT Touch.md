@@ -24,7 +24,7 @@ The executable is still named openrct2.exe so it works with the usual OpenRCT2 d
 
 RCT Touch is licensed under the GNU General Public License version 3 (GPLv3). The licence is in licence.txt.
 
-This is a modified version of OpenRCT2 (https://openrct2.io, https://github.com/OpenRCT2/OpenRCT2). The source for this release is in the companion file "RCT Touch r25 source.bundle". Last changed: 29 November 2026.
+This is a modified version of OpenRCT2 (https://openrct2.io, https://github.com/OpenRCT2/OpenRCT2). The source for this release is in the companion file "RCT Touch r26 source.bundle". Last changed: 4 December 2026.
 
 RCT Touch is not affiliated with or endorsed by the OpenRCT2 team.
 

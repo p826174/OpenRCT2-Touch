@@ -72,6 +72,7 @@ namespace OpenRCT2
 
     static std::optional<uint32_t> _clickRepeatTicks;
 
+    static void TouchScrollFlingTick();
     static MouseState GameGetNextInput(ScreenCoordsXY& screenCoords);
     static void InputWidgetOver(const ScreenCoordsXY& screenCoords, WindowBase* w, WidgetIndex widgetIndex);
     static void InputWidgetOverChangeCheck(WindowClass windowClass, WindowNumber windowNumber, WidgetIndex widgetIndex);
@@ -129,29 +130,8 @@ namespace OpenRCT2
 
     void TouchDebugLog(const char* fmt, ...)
     {
-        static FILE* fp = nullptr;
-        static bool tried = false;
-        if (!tried)
-        {
-            tried = true;
-            char* base = SDL_GetBasePath();
-            std::string path = base != nullptr ? std::string(base) : std::string();
-            if (base != nullptr)
-                SDL_free(base);
-            path += "rct-touch-input.log";
-            fp = std::fopen(path.c_str(), "w");
-            if (fp != nullptr)
-                std::fprintf(fp, "RCT Touch r25 debug input log\n");
-        }
-        if (fp == nullptr)
-            return;
-        std::fprintf(fp, "[%8u] ", static_cast<unsigned>(SDL_GetTicks()));
-        va_list args;
-        va_start(args, fmt);
-        std::vfprintf(fp, fmt, args);
-        va_end(args);
-        std::fputc('\n', fp);
-        std::fflush(fp);
+        // r26 is a non-logging release; keep the symbol so call sites still compile.
+        (void)fmt;
     }
 
     // One tap = one click: Windows can report the same touch twice (touch + pen/mouse
@@ -217,6 +197,7 @@ namespace OpenRCT2
             ProcessMouseOver(screenCoords);
             ProcessMouseTool(screenCoords);
         }
+        TouchScrollFlingTick();
     }
 
     /**
@@ -1039,9 +1020,219 @@ namespace OpenRCT2
         _touchDownCoords = cursorState->position;
     }
 
+
 #pragma endregion
 
 #pragma region Scroll bars
+
+    // Modern touch scrolling for list / scroll widgets: a finger-down does not
+    // click until release, a drag past the slop scrolls 1:1, and a flick keeps
+    // gliding after lift. Mouse clicks still select immediately.
+    static constexpr int32_t kTouchScrollSlop = 10;
+    static constexpr uint32_t kTouchFlingSampleMs = 100;
+    static constexpr float kTouchFlingDecayPerFrame = 0.95f;
+    static constexpr float kTouchFlingMinVel = 0.05f;   // px / ms  (~50 px/s)
+    static constexpr float kTouchFlingMaxVel = 2.5f;    // px / ms
+    static constexpr int32_t kTouchScrollMaxSamples = 16;
+
+    struct TouchScrollSample
+    {
+        uint32_t tick{};
+        int32_t x{};
+        int32_t y{};
+    };
+
+    static bool _touchScrollPending = false;
+    static bool _touchScrollDragging = false;
+    static bool _touchScrollSuppressClick = false;
+    static ScreenCoordsXY _touchScrollStart;
+    static int32_t _touchScrollStartOffX = 0;
+    static int32_t _touchScrollStartOffY = 0;
+    static TouchScrollSample _touchScrollSamples[kTouchScrollMaxSamples];
+    static int32_t _touchScrollSampleCount = 0;
+    static int32_t _touchScrollSampleHead = 0;
+
+    static bool _touchFlingActive = false;
+    static float _touchFlingVelX = 0;
+    static float _touchFlingVelY = 0;
+    static uint32_t _touchFlingLastTick = 0;
+    static WindowClass _touchFlingClass = WindowClass::null;
+    static WindowNumber _touchFlingNumber = 0;
+    static WidgetIndex _touchFlingWidget = kWidgetIndexNull;
+    static uint8_t _touchFlingScrollIndex = 0;
+
+    static void TouchScrollSampleReset(const ScreenCoordsXY& pos)
+    {
+        _touchScrollSampleCount = 0;
+        _touchScrollSampleHead = 0;
+        _touchScrollSamples[0] = { SDL_GetTicks(), pos.x, pos.y };
+        _touchScrollSampleCount = 1;
+        _touchScrollSampleHead = 1;
+    }
+
+    static void TouchScrollSampleAdd(const ScreenCoordsXY& pos)
+    {
+        _touchScrollSamples[_touchScrollSampleHead] = { SDL_GetTicks(), pos.x, pos.y };
+        _touchScrollSampleHead = (_touchScrollSampleHead + 1) % kTouchScrollMaxSamples;
+        if (_touchScrollSampleCount < kTouchScrollMaxSamples)
+            _touchScrollSampleCount++;
+    }
+
+    static void TouchScrollViewLimits(
+        const WindowBase& w, WidgetIndex widgetIndex, uint8_t scrollIndex, int32_t& maxX, int32_t& maxY)
+    {
+        const auto& widget = w.widgets[widgetIndex];
+        const auto& scroll = w.scrolls[scrollIndex];
+        int32_t viewW = widget.width() - 2;
+        int32_t viewH = widget.height() - 2;
+        if (scroll.flags.has(ScrollFlag::vScrollbarVisible))
+            viewW -= kScrollBarWidth + 1;
+        if (scroll.flags.has(ScrollFlag::hScrollbarVisible))
+            viewH -= kScrollBarWidth + 1;
+        maxX = std::max(0, scroll.contentWidth - viewW);
+        maxY = std::max(0, scroll.contentHeight - viewH);
+    }
+
+    static void TouchScrollSetOffset(WindowBase& w, WidgetIndex widgetIndex, uint8_t scrollIndex, int32_t x, int32_t y)
+    {
+        auto& scroll = w.scrolls[scrollIndex];
+        int32_t maxX = 0, maxY = 0;
+        TouchScrollViewLimits(w, widgetIndex, scrollIndex, maxX, maxY);
+        scroll.contentOffsetX = std::clamp(x, 0, maxX);
+        scroll.contentOffsetY = std::clamp(y, 0, maxY);
+        widgetScrollUpdateThumbs(w, widgetIndex);
+        GetWindowManager()->InvalidateByNumber(w.classification, w.number);
+    }
+
+    static bool TouchScrollFlingMatches(const WindowBase& w, WidgetIndex widgetIndex, uint8_t scrollIndex)
+    {
+        return _touchFlingActive && w.classification == _touchFlingClass && w.number == _touchFlingNumber
+            && widgetIndex == _touchFlingWidget && scrollIndex == _touchFlingScrollIndex;
+    }
+
+    static void TouchScrollStopFling()
+    {
+        _touchFlingActive = false;
+        _touchFlingVelX = 0;
+        _touchFlingVelY = 0;
+    }
+
+    static void TouchScrollFlingTick()
+    {
+        if (!_touchFlingActive)
+            return;
+
+        auto* windowMgr = GetWindowManager();
+        auto* w = windowMgr->FindByNumber(_touchFlingClass, _touchFlingNumber);
+        if (w == nullptr || w->flags.has(WindowFlag::dead) || _touchFlingWidget >= w->widgets.size())
+        {
+            TouchScrollStopFling();
+            return;
+        }
+
+        const uint32_t now = SDL_GetTicks();
+        uint32_t dt = now - _touchFlingLastTick;
+        if (dt == 0)
+            return;
+        // Avoid a huge jump if a frame was stalled.
+        if (dt > 50)
+            dt = 50;
+        _touchFlingLastTick = now;
+
+        const float frames = static_cast<float>(dt) * (60.0f / 1000.0f);
+        const float decay = std::pow(kTouchFlingDecayPerFrame, frames);
+        _touchFlingVelX *= decay;
+        _touchFlingVelY *= decay;
+        if (std::abs(_touchFlingVelX) < kTouchFlingMinVel && std::abs(_touchFlingVelY) < kTouchFlingMinVel)
+        {
+            TouchScrollStopFling();
+            return;
+        }
+
+        auto& scroll = w->scrolls[_touchFlingScrollIndex];
+        // Finger-follow: offset moves opposite the finger, so subtract velocity.
+        TouchScrollSetOffset(
+            *w, _touchFlingWidget, _touchFlingScrollIndex,
+            scroll.contentOffsetX - static_cast<int32_t>(std::lround(_touchFlingVelX * static_cast<float>(dt))),
+            scroll.contentOffsetY - static_cast<int32_t>(std::lround(_touchFlingVelY * static_cast<float>(dt))));
+
+        int32_t maxX = 0, maxY = 0;
+        TouchScrollViewLimits(*w, _touchFlingWidget, _touchFlingScrollIndex, maxX, maxY);
+        if ((scroll.contentOffsetX <= 0 && _touchFlingVelX > 0) || (scroll.contentOffsetX >= maxX && _touchFlingVelX < 0))
+            _touchFlingVelX = 0;
+        if ((scroll.contentOffsetY <= 0 && _touchFlingVelY > 0) || (scroll.contentOffsetY >= maxY && _touchFlingVelY < 0))
+            _touchFlingVelY = 0;
+        if (std::abs(_touchFlingVelX) < kTouchFlingMinVel && std::abs(_touchFlingVelY) < kTouchFlingMinVel)
+            TouchScrollStopFling();
+    }
+
+    static void TouchScrollBeginFling(WindowBase& w, WidgetIndex widgetIndex, uint8_t scrollIndex)
+    {
+        if (_touchScrollSampleCount < 2)
+            return;
+
+        const int newest = (_touchScrollSampleHead + kTouchScrollMaxSamples - 1) % kTouchScrollMaxSamples;
+        const auto& last = _touchScrollSamples[newest];
+        int oldestIdx = newest;
+        for (int n = 1; n < _touchScrollSampleCount; n++)
+        {
+            const int i = (newest + kTouchScrollMaxSamples - n) % kTouchScrollMaxSamples;
+            if (last.tick - _touchScrollSamples[i].tick > kTouchFlingSampleMs)
+                break;
+            oldestIdx = i;
+        }
+        if (oldestIdx == newest)
+            return;
+        const auto& first = _touchScrollSamples[oldestIdx];
+        const uint32_t dt = last.tick - first.tick;
+        if (dt < 16)
+            return;
+
+        float vx = static_cast<float>(last.x - first.x) / static_cast<float>(dt);
+        float vy = static_cast<float>(last.y - first.y) / static_cast<float>(dt);
+        vx = std::clamp(vx, -kTouchFlingMaxVel, kTouchFlingMaxVel);
+        vy = std::clamp(vy, -kTouchFlingMaxVel, kTouchFlingMaxVel);
+
+        int32_t maxX = 0, maxY = 0;
+        TouchScrollViewLimits(w, widgetIndex, scrollIndex, maxX, maxY);
+        if (maxX <= 0)
+            vx = 0;
+        if (maxY <= 0)
+            vy = 0;
+        if (std::abs(vx) < kTouchFlingMinVel && std::abs(vy) < kTouchFlingMinVel)
+            return;
+
+        _touchFlingActive = true;
+        _touchFlingVelX = vx;
+        _touchFlingVelY = vy;
+        _touchFlingLastTick = SDL_GetTicks();
+        _touchFlingClass = w.classification;
+        _touchFlingNumber = w.number;
+        _touchFlingWidget = widgetIndex;
+        _touchFlingScrollIndex = scrollIndex;
+    }
+
+    static bool TouchScrollHandleContinue(WindowBase& w, WidgetIndex widgetIndex, const ScreenCoordsXY& screenCoords)
+    {
+        if (!_touchScrollPending && !_touchScrollDragging)
+            return false;
+
+        const auto delta = screenCoords - _touchScrollStart;
+        if (_touchScrollPending
+            && (std::abs(delta.x) > kTouchScrollSlop || std::abs(delta.y) > kTouchScrollSlop))
+        {
+            _touchScrollPending = false;
+            _touchScrollDragging = true;
+        }
+        if (_touchScrollDragging)
+        {
+            TouchScrollSampleAdd(screenCoords);
+            // Content follows the finger: swipe up (negative dy) increases offsetY.
+            TouchScrollSetOffset(
+                w, widgetIndex, _currentScrollIndex, _touchScrollStartOffX - delta.x, _touchScrollStartOffY - delta.y);
+        }
+        return true;
+    }
 
     static void InputScrollBegin(WindowBase& w, WidgetIndex widgetIndex, const ScreenCoordsXY& screenCoords)
     {
@@ -1064,6 +1255,24 @@ namespace OpenRCT2
         w.onScrollSelect(scroll_id, scroll_area);
         if (scroll_area == SCROLL_PART_VIEW)
         {
+            const bool isTouch = ContextGetCursorState()->touch;
+            const bool stoppedFling = TouchScrollFlingMatches(w, widgetIndex, static_cast<uint8_t>(scroll_id));
+            if (_touchFlingActive)
+                TouchScrollStopFling();
+            if (isTouch)
+            {
+                const auto& scroll = w.scrolls[scroll_id];
+                _touchScrollPending = true;
+                _touchScrollDragging = false;
+                // A touch that stops a glide on this same list does not also click.
+                _touchScrollSuppressClick = stoppedFling;
+                _touchScrollStart = screenCoords;
+                _touchScrollStartOffX = scroll.contentOffsetX;
+                _touchScrollStartOffY = scroll.contentOffsetY;
+                _scrollLastContentCoords = scrollCoords;
+                TouchScrollSampleReset(screenCoords);
+                return;
+            }
             w.onScrollMouseDown(scroll_id, scrollCoords);
             return;
         }
@@ -1127,6 +1336,9 @@ namespace OpenRCT2
             InvalidateScroll();
             return;
         }
+
+        if (TouchScrollHandleContinue(w, widgetIndex, screenCoords))
+            return;
 
         ScreenCoordsXY newScreenCoords;
         widgetScrollGetPart(w, &widget, screenCoords, newScreenCoords, &scroll_part, &scroll_id);
@@ -1201,8 +1413,29 @@ namespace OpenRCT2
     {
         auto* windowMgr = GetWindowManager();
         auto* w = windowMgr->FindByNumber(gPressedWidget.windowClassification, gPressedWidget.windowNumber);
+        if (w != nullptr && (_touchScrollPending || _touchScrollDragging) && _currentScrollArea == SCROLL_PART_VIEW)
+        {
+            if (_touchScrollDragging)
+            {
+                TouchScrollBeginFling(*w, gPressedWidget.widgetIndex, _currentScrollIndex);
+            }
+            else if (!_touchScrollSuppressClick)
+            {
+                w->onScrollMouseDown(_currentScrollIndex, _scrollLastContentCoords);
+                w->onScrollMouseUp(_currentScrollIndex, _scrollLastContentCoords);
+            }
+            _touchScrollPending = false;
+            _touchScrollDragging = false;
+            _touchScrollSuppressClick = false;
+            _inputState = InputState::reset;
+            InvalidateScroll();
+            return;
+        }
         if (w != nullptr && _currentScrollArea == SCROLL_PART_VIEW)
             w->onScrollMouseUp(_currentScrollIndex, _scrollLastContentCoords);
+        _touchScrollPending = false;
+        _touchScrollDragging = false;
+        _touchScrollSuppressClick = false;
         _inputState = InputState::reset;
         InvalidateScroll();
     }

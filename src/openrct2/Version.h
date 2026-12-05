@@ -17,9 +17,9 @@
 // Display name for this fork. Do not use this for the user/config folder
 // (that must stay "OpenRCT2" so existing saves and config still load).
 #define RCT_TOUCH_NAME "RCT Touch"
-#define RCT_TOUCH_RELEASE "r25b"
-#define RCT_TOUCH_WINDOW_TITLE "RCT Touch r25b debug"
-#define RCT_TOUCH_VERSION_INFO "RCT Touch r25b (OpenRCT2 v0.5.7 based)"
+#define RCT_TOUCH_RELEASE "r26"
+#define RCT_TOUCH_WINDOW_TITLE "RCT Touch r26"
+#define RCT_TOUCH_VERSION_INFO "RCT Touch r26 (OpenRCT2 v0.5.7 based)"
 
 #if defined(__amd64__) || defined(_M_AMD64)
     #define OPENRCT2_ARCHITECTURE "x86-64"
