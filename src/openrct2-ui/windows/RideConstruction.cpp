@@ -212,6 +212,9 @@ namespace OpenRCT2::Ui::Windows
     static money64 _trackPlaceCost;
     static StringId _trackPlaceErrorMessage;
     static bool _autoRotatingShop;
+    // Touch: remember the facing of the last placed shop/stall so the next one starts the same way.
+    static bool _touchHasLastShopDirection = false;
+    static uint8_t _touchLastShopDirection = 0;
     static bool _gotoStartPlacementMode = false;
     // Allows toggling between variations of the same element. Currently used for long vs. short base flat-to-steep pieces.
     static bool _alternateClick = false;
@@ -289,10 +292,16 @@ namespace OpenRCT2::Ui::Windows
             _previousTrackPitchEnd = TrackPitch::none;
 
             _currentTrackPieceDirection = 0;
+            _autoRotatingShop = true;
+            if (_touchHasLastShopDirection && currentRide->getRideTypeDescriptor().flags.has(RtdFlag::isShopOrFacility))
+            {
+                _currentTrackPieceDirection = _touchLastShopDirection & 3;
+                // Keep the remembered facing instead of snapping toward a nearby path.
+                _autoRotatingShop = false;
+            }
             _rideConstructionState = RideConstructionState::place;
             _currentTrackSelectionFlags.clearAll();
             _autoOpeningShop = false;
-            _autoRotatingShop = true;
             _trackPlaceCtrlState = false;
             _trackPlaceShiftState = false;
             _touchTrackPlaceHeightOffset = 0;
@@ -330,8 +339,18 @@ namespace OpenRCT2::Ui::Windows
 
             if (RideTryGetOriginElement(*currentRide, nullptr))
             {
-                // Auto open shops if required.
-                if (currentRide->mode == RideMode::shopStall && Config::Get().general.autoOpenShops)
+                if (currentRide->getRideTypeDescriptor().flags.has(RtdFlag::isShopOrFacility))
+                {
+                    _touchHasLastShopDirection = true;
+                    _touchLastShopDirection = _currentTrackPieceDirection & 3;
+                }
+
+                // Touch: auto open shops/stalls, and simple flat rides that need no test run.
+                const auto& placedRtd = currentRide->getRideTypeDescriptor();
+                const bool touchAutoOpen = placedRtd.flags.has(RtdFlag::isShopOrFacility)
+                    || (placedRtd.flags.has(RtdFlag::noTestMode) && placedRtd.flags.has(RtdFlag::isFlatRide)
+                        && !placedRtd.flags.has(RtdFlag::hasTrack) && currentRide->mode != RideMode::maze);
+                if (touchAutoOpen)
                 {
                     // HACK: Until we find a good a way to defer the game command for opening the shop, stop this
                     //       from getting stuck in an infinite loop as opening the currentRide will try to close this window
@@ -339,7 +358,9 @@ namespace OpenRCT2::Ui::Windows
                     {
                         _autoOpeningShop = true;
                         auto gameAction = GameActions::RideSetStatusAction(currentRide->id, RideStatus::open);
-                        GameActions::Execute(&gameAction, gameState);
+                        // Only open when OpenRCT2 would already allow it; otherwise leave it closed.
+                        if (GameActions::Query(&gameAction, gameState).error == GameActions::Status::ok)
+                            GameActions::Execute(&gameAction, gameState);
                         _autoOpeningShop = false;
                     }
                 }

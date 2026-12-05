@@ -1674,8 +1674,8 @@ namespace OpenRCT2::Ui::Windows
                     if (ride != nullptr)
                     {
                         // Auto close shops if required
-                        if (ride->mode == RideMode::shopStall && ride->status == RideStatus::open
-                            && Config::Get().general.autoOpenShops)
+                        if (ride->status == RideStatus::open
+                            && ride->getRideTypeDescriptor().flags.has(RtdFlag::isShopOrFacility))
                         {
                             auto gameAction = GameActions::RideSetStatusAction(ride->id, RideStatus::closed);
                             gameAction.SetCallback(
