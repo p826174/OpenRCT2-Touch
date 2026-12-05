@@ -212,9 +212,6 @@ namespace OpenRCT2::Ui::Windows
     static money64 _trackPlaceCost;
     static StringId _trackPlaceErrorMessage;
     static bool _autoRotatingShop;
-    // Touch: remember the facing of the last placed shop/stall so the next one starts the same way.
-    static bool _touchHasLastShopDirection = false;
-    static uint8_t _touchLastShopDirection = 0;
     static bool _gotoStartPlacementMode = false;
     // Allows toggling between variations of the same element. Currently used for long vs. short base flat-to-steep pieces.
     static bool _alternateClick = false;
@@ -293,10 +290,11 @@ namespace OpenRCT2::Ui::Windows
 
             _currentTrackPieceDirection = 0;
             _autoRotatingShop = true;
-            if (_touchHasLastShopDirection && currentRide->getRideTypeDescriptor().flags.has(RtdFlag::isShopOrFacility))
+            if (gTouchHasLastShopDirection && currentRide->getRideTypeDescriptor().flags.has(RtdFlag::isShopOrFacility))
             {
-                _currentTrackPieceDirection = _touchLastShopDirection & 3;
-                // Keep the remembered facing instead of snapping toward a nearby path.
+                // The core RideInitialiseConstructionWindow applies the remembered facing after this
+                // runs. Keep it instead of snapping toward a nearby path.
+                _currentTrackPieceDirection = gTouchLastShopDirection & 3;
                 _autoRotatingShop = false;
             }
             _rideConstructionState = RideConstructionState::place;
@@ -339,12 +337,6 @@ namespace OpenRCT2::Ui::Windows
 
             if (RideTryGetOriginElement(*currentRide, nullptr))
             {
-                if (currentRide->getRideTypeDescriptor().flags.has(RtdFlag::isShopOrFacility))
-                {
-                    _touchHasLastShopDirection = true;
-                    _touchLastShopDirection = _currentTrackPieceDirection & 3;
-                }
-
                 // Touch: auto open shops/stalls, and simple flat rides that need no test run.
                 const auto& placedRtd = currentRide->getRideTypeDescriptor();
                 const bool touchAutoOpen = placedRtd.flags.has(RtdFlag::isShopOrFacility)
@@ -2311,6 +2303,13 @@ namespace OpenRCT2::Ui::Windows
             if (currentRide == nullptr)
             {
                 return;
+            }
+
+            // Touch: remember the facing this shop/stall is actually being placed with.
+            if (currentRide->getRideTypeDescriptor().flags.has(RtdFlag::isShopOrFacility))
+            {
+                gTouchHasLastShopDirection = true;
+                gTouchLastShopDirection = static_cast<uint8_t>(trackDirection) & 3;
             }
 
             auto trackPlaceAction = GameActions::TrackPlaceAction(

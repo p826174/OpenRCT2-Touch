@@ -1269,6 +1269,9 @@ namespace OpenRCT2
      *
      *  rct2: 0x006CC3FB
      */
+    bool gTouchHasLastShopDirection = false;
+    uint8_t gTouchLastShopDirection = 0;
+
     int32_t RideInitialiseConstructionWindow(Ride& ride)
     {
         WindowBase* w;
@@ -1299,6 +1302,8 @@ namespace OpenRCT2
         _previousTrackPitchEnd = TrackPitch::none;
 
         _currentTrackPieceDirection = 0;
+        if (gTouchHasLastShopDirection && ride.getRideTypeDescriptor().flags.has(RtdFlag::isShopOrFacility))
+            _currentTrackPieceDirection = gTouchLastShopDirection & 3;
         _rideConstructionState = RideConstructionState::place;
         _currentTrackSelectionFlags.clearAll();
 

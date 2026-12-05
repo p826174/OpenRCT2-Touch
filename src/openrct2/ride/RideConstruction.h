@@ -106,6 +106,9 @@ namespace OpenRCT2
     extern CoordsXYZ _currentTrackBegin;
 
     extern uint8_t _currentTrackPieceDirection;
+    // Touch: facing of the last placed shop/stall, reused as the start facing of the next one.
+    extern bool gTouchHasLastShopDirection;
+    extern uint8_t gTouchLastShopDirection;
     extern TrackElemType _currentTrackPieceType;
     extern TrackSelectionFlags _currentTrackSelectionFlags;
     extern uint32_t _rideConstructionNextArrowPulse;
