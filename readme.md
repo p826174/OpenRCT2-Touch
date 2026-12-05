@@ -1,3 +1,20 @@
+# OpenRCT2 Touch
+
+**An unofficial fork of [OpenRCT2](https://github.com/OpenRCT2/OpenRCT2) for touchscreen laptops.** Full credit for the game engine goes to the [OpenRCT2 team and contributors](https://github.com/OpenRCT2/OpenRCT2/graphs/contributors). This fork is not affiliated with or endorsed by them. Like upstream, it is licensed under the **GNU GPLv3** (see `licence.txt`, unchanged).
+
+Touch features added on top of OpenRCT2 v0.5.7:
+
+- Touch drag scrolling and fling (kinetic) scrolling in lists and menus; a touch while it glides stops it without selecting anything
+- Memory of the last placement rotation: the next shop or stall you place starts facing the way the previous one ended up
+- Auto-open for shops, stalls and simple non-deadly flat rides when they are built (rides that need a test run are never forced open)
+- One-finger map pan, pinch zoom, a floating touch toolbar, ghost drag-to-place and a quick speed menu (see "RCT Touch" below for the full list)
+
+**Game data:** building or playing this needs your own copy of the original RollerCoaster Tycoon 2 game files. **No game assets are included in this repository or its releases.**
+
+Prebuilt Windows binaries are on the [Releases page](../../releases). The upstream README follows below, unchanged.
+
+---
+
 
 
 <p align="center">
